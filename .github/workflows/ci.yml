@@ -1,9 +1,17 @@
 # Unit tests on Linux, macOS and Windows, and a smoke test against a real herdr.
 # Tag a release only from a commit whose run is green.
 name: ci
-on: [push, pull_request]
+# Each push or PR: the whole suite (one code file, under a minute); a docs-only change runs nothing. Every job has a
+# 5-minute budget and fails past it (a hung test once ran 15 min). Tags and manual runs always run everything.
+on:
+  push:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  workflow_dispatch:
 jobs:
   test:
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
@@ -16,6 +24,7 @@ jobs:
           python-version: "3.14"
       - run: python test_queues.py
   smoke:
+    timeout-minutes: 5
     # herdr's Linux build in a throwaway config: link this checkout, make two workspaces (focus, created and agent
     # events fire), and fail on any plugin command that exited non-zero.
     runs-on: ubuntu-latest
