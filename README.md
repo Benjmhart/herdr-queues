@@ -66,21 +66,6 @@ They mark an agent 🔴 the moment Claude opens a permission dialog, which herdr
 Sessions read hooks when they start, so restart running ones. Without the hooks the plugin finds the dialog on screen,
 within 2 s.
 
-## Decide: every agent's question, answered from one screen
-
-`herdr-queues decide` (or `python3 queues.py decide`) gathers every agent that is blocked on a question, on every
-machine herdr reaches, and shows them one at a time the way Claude Code asks: the question's header, the agent (its
-workspace and machine), the question, and its options with their descriptions. The agent's recommended option comes
-first, marked ★, and Enter takes it. A multi-select ticks with space and sends with "Done". "Type an answer" sends
-your own words, "Open the pane" goes there for the full context, and "Skip" leaves it. A question asked in several
-parts, and the review page after them, follow straight on; so does the next question the agent asks within a few
-seconds. A summary of what was sent is printed at the end.
-
-decide answers through the agent's own selector, with the keys you would press (a digit, Tab, the text and Enter).
-It reads the screen again just before sending, and sends nothing if the question changed since. It reads Claude
-Code's AskUserQuestion selector. Anything else blocked (a permission dialog, another agent's prompt) offers
-"Open the pane". In a multi-select, a typed answer needs the pane.
-
 ## Search: any agent, on any machine
 
 `/` in the popup, or the `search` action straight from a key (`prefix+/` above), searches every agent on every
