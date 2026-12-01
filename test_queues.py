@@ -427,4 +427,30 @@ try:
     assert not q.screen_ready("carbon", "w1:p1")
 finally:
     q.herdr = _rd
+# decide: the selector on an agent's screen, as Claude Code draws AskUserQuestion (sandbox 2026-11-30)
+_BG = "\x1b[38;2;40;42;54m\x1b[48;2;189;147;249m"
+_scr = ("● earlier output\n" + "─" * 40 + "\n← " + _BG + " ☐ 0.15 AC7 \x1b[0m ☐ Platforms  ✔ Submit  →\n\nHow should 0.15 land?\n\n"
+        "❯ 1. Merge, route to 0.21 (Recommended)\n     CI is green on the rest\n  2. Hold 0.15 for green\n     Wait for the flaky test\n"
+        "  3. Type something.\n" + "─" * 40 + "\n  4. Chat about this\n\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel\n")
+_q = q.question(_scr)
+assert _q["tab"] == "0.15 AC7" and _q["tabs"] == ["0.15 AC7", "Platforms"] and _q["text"] == "How should 0.15 land?"
+assert [(o["n"], o["label"], o["rec"]) for o in _q["options"]] == [(1, "Merge, route to 0.21", True), (2, "Hold 0.15 for green", False)]
+assert _q["options"][0]["desc"] == "CI is green on the rest" and _q["type"] == 3 and not _q["multi"] and not _q["review"]
+assert q.answer_keys(_q, pick=2) == [("keys", "2")]
+assert q.answer_keys(_q, typed="later") == [("keys", "3"), ("text", "later"), ("keys", "enter")]
+# a multi-select, the second tab current, Linux already ticked: tick Windows, untick Linux, then Tab on
+_m = q.question("←  ☒ 0.15 AC7 " + _BG + " ☐ Platforms \x1b[0m ✔ Submit  →\n\nWhich platforms to test?\n\n❯ 1. [✔] Linux\n         Test on Linux\n"
+                "  2. [ ] macOS\n  3. [ ] Windows\n  4. [ ] Type something\n     Submit\n" + "─" * 40 + "\n  5. Chat about this\n\n"
+                "Enter to select · Tab/Arrow keys to navigate · Esc to cancel\n")
+assert _m["tab"] == "Platforms" and _m["multi"] and [o["checked"] for o in _m["options"]] == [True, False, False]
+assert q.answer_keys(_m, ticks={3}) == [("keys", "1"), ("keys", "3"), ("keys", "tab")]
+# one question: a ☐ header, no tab bar; the review page; a quoted selector with the conversation under it is no question
+_one = q.question(" ☐ Name\n\nWhat should the release be called?\n\n❯ 1. Ash\n     Ash\n  2. Birch\n  3. Type something.\n"
+                  "  4. Chat about this\n\nEnter to select · ↑/↓ to navigate · Esc to cancel\n")
+assert _one["tab"] == "Name" and [o["label"] for o in _one["options"]] == ["Ash", "Birch"]
+_rv = q.question("←  ☒ Ship  ☒ Where " + _BG + " ✔ Submit \x1b[0m →\n\nReview your answers\n\n ● Ship it?\n   → Yes\n\n❯ 1. Submit answers\n  2. Cancel\n")
+assert _rv["review"] and _rv["tab"] == "Submit" and [(o["label"], o["rec"]) for o in _rv["options"]] == [("Submit answers", True), ("Cancel", False)]
+assert q.question(" ☐ Name\n\nWhat?\n\n❯ 1. Ash\n  2. Birch\n\n● Then the agent went on working\n") is None
+assert q.question("Do you want to proceed?\n❯ 1. Yes\n  2. No\n") is None  # no header: "open the pane"
+assert q.same(_q, q.question(_scr)) and not q.same(_q, _one) and not q.same(_q, None)
 print("ok")

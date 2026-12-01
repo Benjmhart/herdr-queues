@@ -7,6 +7,7 @@ each with one line of what it needs. Enter jumps to the agent, switching the her
   queues.py open --search  opens it in search mode (the search action)
   queues.py standalone   the same list outside herdr (a desktop key); jumps directly
   queues.py watch        run on the machine you sit at: carries out jumps asked for by a popup on any machine
+  queues.py decide       every agent's pending question on every machine, one at a time: pick, tick or type the answer
   queues.py jump M P     switch the herdr window to machine M and focus pane P
   queues.py icon Q [E]   icon E for queue Q in herdr's sidebar ($queues_queue); no E clears it
   queues.py refresh      this machine's sidebar tokens now (herdr runs it on rename and new agents)
@@ -3202,6 +3203,230 @@ def ui(scr):
             drawn = None
 
 
+# --- decide (Ben 2026-11-30): every agent's pending question, on every machine, answered from one screen -----------
+# Read from the agent's own selector on its screen (Claude Code's AskUserQuestion: a tab bar or a ☐ header, the
+# question, numbered options, "Type something.", "Chat about this"), and answered by driving that selector with keys:
+# a digit picks an option (a multi-select toggles it, Tab then moves on), the "Type something." digit then the text
+# and Enter. The screen is re-read just before sending; a question that changed since is shown again, never answered.
+SGR = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+TABBAR = re.compile(r"^\s*(?:←\s+)?[☐☒]\s")
+OPTION = re.compile(r"^\s*(?:❯\s*)?(\d+)\.\s+(?:\[([ ✔])\]\s+)?(.+?)\s*$")
+TYPE_OPT = re.compile(r"^Type something\.?$")
+REC = " (Recommended)"
+
+
+def question(ansi):
+    """The question an agent's selector shows at the bottom of its visible screen, or None unless it parses completely
+    (a header, then numbered options, then nothing but the selector's own footer):
+    {"tabs": [...], "tab": current header, "text", "options": [{"n", "label", "desc", "checked", "rec"}], "multi",
+     "type": n of "Type something." or None, "review": the multi-question "Review your answers" page}."""
+    raw = ansi.replace("\r", "").split("\n")
+    plain = [SGR.sub("", ln).replace("\xa0", " ").rstrip() for ln in raw]
+    heads = [i for i, ln in enumerate(plain) if TABBAR.match(ln)]
+    if not heads:
+        return None
+    h = heads[-1]
+    cur = re.search(r"\x1b\[48;[0-9;]*m\s*[☐☒✔]\s+(.+?)\s*\x1b\[0m", raw[h])  # the current tab has a background
+    tabs = [t.strip() for t in re.findall(r"[☐☒]\s+(.+?)(?=\s{2,}|\s*[☐☒✔→]|$)", plain[h])]
+    tab = cur[1].strip() if cur else (tabs[0] if len(tabs) == 1 else None)
+    if not tab:
+        return None
+    text, opts, i = [], [], h + 1
+    while i < len(plain) and not OPTION.match(plain[i]):
+        if plain[i].strip():
+            text.append(plain[i].strip())
+        i += 1
+    for ln in plain[i:]:
+        m = OPTION.match(ln)
+        if m:
+            opts.append({"n": int(m[1]), "label": m[3], "desc": "", "checked": m[2] == "✔", "box": m[2] is not None})
+        elif not ln.strip() or RULE.match(ln) or ln.strip() == "Submit":
+            continue
+        elif re.search(r"Esc to cancel|Enter to select", ln):
+            break
+        elif opts and ln.startswith("     ") and not opts[-1]["desc"]:
+            opts[-1]["desc"] = ln.strip()
+        else:
+            return None  # something else under the options: not a selector at the bottom of the screen
+    if not text or len(opts) < 2 or [o["n"] for o in opts] != list(range(1, len(opts) + 1)):
+        return None
+    review = text[0] == "Review your answers"
+    typ = next((o["n"] for o in opts if TYPE_OPT.match(o["label"])), None)
+    opts = [o for o in opts if o["label"] != "Chat about this" and o["n"] != typ]
+    for o in opts:
+        o["rec"] = o["label"].endswith(REC) or (review and o["n"] == 1)
+        o["label"] = o["label"].removesuffix(REC)
+    return {"tabs": tabs, "tab": tab, "text": "\n".join(text), "options": opts, "multi": any(o["box"] for o in opts),
+            "type": typ, "review": review}
+
+
+def same(q, r):
+    """The same question (pane re-read just before sending): header, text and options; ticks may differ."""
+    return bool(r) and (q["tab"], q["text"], [o["label"] for o in q["options"]]) == \
+        (r["tab"], r["text"], [o["label"] for o in r["options"]])
+
+
+def answer_keys(q, pick=None, ticks=None, typed=None):
+    """[("keys", K) | ("text", T)] that give the selector this answer: pick (an option n), ticks (the n's to end up
+    checked, multi-select) or typed (free text, through "Type something.")."""
+    if typed is not None:
+        return [("keys", str(q["type"])), ("text", typed), ("keys", "enter")]
+    if q["multi"]:
+        flip = [o["n"] for o in q["options"] if (o["n"] in ticks) != o["checked"]]
+        return [("keys", str(n)) for n in flip] + [("keys", "tab")]
+    return [("keys", str(pick))]
+
+
+def read_question(machine, pane):
+    try:
+        return question(herdr(machine, "agent", "read", pane, "--source", "visible", "--ansi", timeout=5))
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def send_answer(machine, pane, q, steps):
+    """Re-read first: send only while the pane still shows q. Then wait for it to move on. A message."""
+    if not same(q, read_question(machine, pane)):
+        return "changed since it was read: not sent"
+    for kind, v in steps:
+        herdr(machine, "pane", "send-text" if kind == "text" else "send-keys", pane, v, timeout=5)
+        time.sleep(0.4)
+    for _ in range(12):
+        time.sleep(0.5)
+        if not same(q, read_question(machine, pane)):
+            return "sent"
+    return "sent, but the question is still on its screen"
+
+
+def pending(ms):
+    """[(agent, question or None)] for every blocked agent on every machine herdr reaches."""
+    def one(m):
+        try:
+            ags = real(json.loads(herdr(m, "agent", "list", timeout=5))["result"]["agents"])
+            ws = {w["workspace_id"]: w.get("label") or w["workspace_id"]
+                  for w in json.loads(herdr(m, "workspace", "list", timeout=5))["result"]["workspaces"]}
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+            return []
+        out = []
+        for a in ags:
+            if a.get("agent_status") == "blocked":
+                a.update(machine=m, host=ms[m][0], workspace=ws.get(a.get("workspace_id"), a.get("workspace_id")))
+                out.append((a, read_question(m, a["pane_id"])))
+        return out
+    with ThreadPoolExecutor(max(1, len(ms))) as ex:
+        return [x for part in ex.map(one, ms) for x in part]
+
+
+def decide_ui(scr, ms):
+    """One question at a time: the agent's recommended option first (★, Enter takes it), its other options, "Type an
+    answer", "Open the pane", "Skip". Space ticks in a multi-select; q quits."""
+    curses.curs_set(0)
+    curses.use_default_colors()
+    scr.keypad(True)
+    log, todo, seen = [], pending(ms), set()
+    ident = lambda a, q: (a["machine"], a["pane_id"], q and q["tab"], q and q["text"])
+    while True:
+        if not todo:  # an agent often asks again straight after an answer: look for a few seconds before ending
+            for _ in range(6):
+                todo = [x for x in pending(ms) if ident(*x) not in seen]
+                if todo:
+                    break
+                time.sleep(1)
+            if not todo:
+                return log
+        a, q = todo.pop(0)
+        seen.add(ident(a, q))
+        who = f"{a['workspace']} on {a['host']}"
+        if q is None:
+            items = [("open", "↗ Open the pane (not a question decide can read)"), ("skip", "Skip")]
+        else:
+            opts = sorted(q["options"], key=lambda o: not o["rec"])
+            items = [("opt", o) for o in opts]
+            if q["type"] and not q["multi"]:
+                items.append(("type", "✎ Type an answer"))
+            if q["multi"]:
+                items.append(("done", "✔ Done: send the ticked ones"))
+            items += [("open", "↗ Open the pane"), ("skip", "Skip")]
+        ticks = {o["n"] for o in q["options"] if o["checked"]} if q and q["multi"] else set()
+        sel, res = 0, None
+        while res is None:
+            h, w = scr.getmaxyx()
+            scr.erase()
+            y = 0
+
+            def put(text, attr=0):
+                nonlocal y
+                for ln in (text.split("\n") if text else [""]):
+                    if y < h - 1:
+                        scr.addstr(y, 0, ln[:w - 1], attr)
+                        y += 1
+            more = f"   ({len(todo)} more)" if todo else ""
+            put(f"[{q['tab']}]  {who}{more}" if q else f"{who}{more}", curses.A_BOLD)
+            if q and len(q["tabs"]) > 1:
+                put("  ".join(("▸" if t == q["tab"] else " ") + t for t in q["tabs"]), curses.A_DIM)
+            put("")
+            put(q["text"] if q else "This agent is blocked, but its screen shows no question decide can answer.")
+            put("")
+            for i, (kind, v) in enumerate(items):
+                if kind == "opt":
+                    box = ("[x] " if v["n"] in ticks else "[ ] ") if q["multi"] else ""
+                    put(f"{'❯' if i == sel else ' '} {'★' if v['rec'] else ' '} {box}{v['label']}",
+                        curses.A_REVERSE if i == sel else 0)
+                    if v["desc"] and v["desc"] != v["label"]:
+                        put(f"       {v['desc']}", curses.A_DIM)
+                else:
+                    put(f"{'❯' if i == sel else ' '}   {v}", curses.A_REVERSE if i == sel else 0)
+            put("")
+            put("Enter choose · ↑/↓ move" + (" · space tick" if q and q["multi"] else "") + " · q quit", curses.A_DIM)
+            for ln in log[-max(0, h - y - 1):]:
+                put(ln, curses.A_DIM)
+            scr.refresh()
+            c = key(scr)
+            kind, v = items[sel]
+            if c in ("up", "k"):
+                sel = (sel - 1) % len(items)
+            elif c in ("down", "j"):
+                sel = (sel + 1) % len(items)
+            elif c in ("q", "esc"):
+                return log
+            elif c == " " and kind == "opt" and q["multi"]:
+                ticks ^= {v["n"]}
+            elif c == "enter":
+                if kind == "opt" and q["multi"]:
+                    ticks ^= {v["n"]}
+                elif kind == "opt":
+                    res = answer_keys(q, pick=v["n"])
+                elif kind == "done":
+                    res = answer_keys(q, ticks=ticks)
+                elif kind == "type":
+                    t = prompt(scr, "Your answer: ", limit=2000)
+                    if t:
+                        res = answer_keys(q, typed=t)
+                elif kind == "open":
+                    jump(a["machine"], a["pane_id"], ms)
+                    res = []
+                else:
+                    res = []
+        if res:
+            what = ("typed " + repr(res[1][1]) if res[0][1] == str(q["type"]) and len(res) == 3 else
+                    "ticked " + (", ".join(o["label"] for o in q["options"] if o["n"] in ticks) or "nothing") if q["multi"]
+                    else next(o["label"] for o in q["options"] if str(o["n"]) == res[0][1]))
+            log.append(f"{who}: [{q['tab']}] {what}: {send_answer(a['machine'], a['pane_id'], q, res)}")
+            nxt = read_question(a["machine"], a["pane_id"])
+            if nxt and not same(q, nxt):  # the next tab, or the review page: the same agent again, now
+                todo.insert(0, (a, nxt))
+        else:
+            log.append(f"{who}: {'opened' if items[sel][0] == 'open' else 'skipped'}")
+
+
+def decide():
+    if not curses:
+        sys.exit("herdr-queues: decide needs curses (Windows: py -m pip install windows-curses)")
+    ms = machines()
+    log = curses.wrapper(decide_ui, ms)
+    print("\n".join(log) if log else "decide: no questions waiting")
+
+
 def main(cmd):
     if cmd in ("ui", "standalone"):
         if curses is None:  # Windows: Python has no curses of its own
@@ -3270,6 +3495,8 @@ def main(cmd):
         print(json.dumps({k: state.get(k) for k in ("icons", "colors", "hosts", "colorby", "headings", "collapsed",
                                                     "mark", "spinner", "entries", "badges", "park", "suggest_park",
                                                     "suggest_park_sidebar")}, ensure_ascii=False))
+    elif cmd == "decide":
+        decide()
     elif cmd == "spin":
         spin_loop()
     elif cmd == "focused":
