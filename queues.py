@@ -838,7 +838,7 @@ def asks_text(text):
     return "?" in last or bool(ASK.search(last))
 
 
-BG = re.compile(r"· \d+ (shells?|background tasks?)\b")
+BG = re.compile(r"· \d+ (shells?|monitors?|background tasks?)\b")  # a Monitor too (trstn-meta, 2026-12-03)
 
 
 RULE = re.compile(r"^\s*─")
@@ -875,7 +875,7 @@ def permission(pane):
 
 
 def background(pane):
-    """Claude Code's footer counts the shells it runs in the background ("· 1 shell")."""
+    """Claude Code's footer counts what it runs in the background ("· 1 shell", "· 1 monitor")."""
     try:
         return bool(BG.search(herdr(None, "agent", "read", pane, "--source", "visible", timeout=4)))
     except (RuntimeError, OSError, subprocess.TimeoutExpired):

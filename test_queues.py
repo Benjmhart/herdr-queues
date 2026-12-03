@@ -95,6 +95,7 @@ assert q.need(D("done", queues_bg="1")) == "background" and q.need(D("idle")) ==
 assert q.mark_of(D("done", queues_seen="7"), False) == "✓ " and q.mark_of(D("working"), True) == q.SPIN[0] + " "
 assert q.asks_text("Done.\n\nShall I push it?") and not q.asks_text("Is it? Yes.\n\nAll pushed.")
 assert q.BG.search("-- INSERT -- ⏵⏵ auto mode on · 1 shell · ← 2 agents") and not q.BG.search("· ← 2 agents")
+assert q.BG.search("-- INSERT -- ⏵⏵ auto mode on · 1 monitor · ← 1 agent")  # trstn-meta 2026-12-03
 st4 = {}
 assert q.setting(st4, "status", ["bogus", "x"]) and not q.setting(st4, "status", ["done", "✓"]) and q.marks(st4)["done"] == "✓"
 assert not q.setting(st4, "status", ["spin", "a", "b"]) and q.spin_frames(st4) == ["a", "b"]
