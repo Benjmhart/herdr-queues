@@ -2176,13 +2176,15 @@ def follow(label, ms):
     """One machine's request file, forever: carry out each request in the window showing that machine."""
     shown_by, target = ms[label]
     path = os.path.expanduser(REQUESTS) if not target else REMOTE_REQUESTS
-    sh = f'p="{path}"; mkdir -p "$(dirname "$p")" && touch "$p" && exec tail -n0 -F "$p"'
     cmd = [sys.executable, "-u", "-c", TAIL, path] if not target else [
-        "ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", target, sh]
+        "ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", target,
+        "python3 -u -c " + shlex.quote(LINK) + f' "{path}"']
     by_host = {h: lab for lab, (h, _) in ms.items()}
     while True:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                             text=True, **CHILD)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             stdin=subprocess.PIPE if target else subprocess.DEVNULL, text=True, **CHILD)
+        if target:
+            LINKS[target] = p
         for ln in p.stdout:
             if ln.startswith("state "):
                 try:
@@ -2202,24 +2204,32 @@ def follow(label, ms):
         time.sleep(10)  # machine down or rebooting: try again
 
 
+# The far end of a machine's one ssh (LINK): relay lines in on stdin, its jump requests out on stdout (TAIL); it exits
+# when the watcher closes stdin. One standing session per machine, not two (station-maintenance 2026-12-05: sshd's
+# MaxSessions=10 is per multiplexed connection).
 RELAY_SINK = r'''
-import json, os, re, sys
-d = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "herdr/plugins/benjmhart.queues/relay")
-os.makedirs(d, exist_ok=True)
-for ln in sys.stdin:
-    m = json.loads(ln)
-    if re.fullmatch(r"[\w.-]{1,64}", m["host"]):
-        p = os.path.join(d, m["host"] + ".json")
-        open(p + ".tmp", "w").write(json.dumps(m["agents"]))
-        os.replace(p + ".tmp", p)
+import json, os, re, sys, threading
+def sink():
+    d = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "herdr/plugins/benjmhart.queues/relay")
+    os.makedirs(d, exist_ok=True)
+    for ln in sys.stdin:
+        m = json.loads(ln)
+        if re.fullmatch(r"[\w.-]{1,64}", m["host"]):
+            p = os.path.join(d, m["host"] + ".json")
+            open(p + ".tmp", "w").write(json.dumps(m["agents"]))
+            os.replace(p + ".tmp", p)
+    os._exit(0)
+threading.Thread(target=sink, daemon=True).start()
 '''
+LINK = RELAY_SINK + TAIL
+LINKS = {}  # ssh target: its LINK process (follow starts it, relay writes to it)
 
 
 def relay(ms):
     """This server's agents, with what the waiting ones need, to every other machine over one ssh each, when they
     change and every 20 s. A popup there shows them only if it can't reach this machine itself (micro)."""
     # ponytail: sent to every machine, needed only by those that can't reach this one; a few KB a change.
-    pipes, started, cache, last, sent = {}, {}, {}, None, 0
+    cache, last, sent = {}, None, 0
     while True:
         try:
             ags = real(json.loads(herdr(None, "agent", "list", timeout=4))["result"]["agents"])
@@ -2238,13 +2248,7 @@ def relay(ms):
         if body and (body != last or time.time() - sent > 20):
             line = json.dumps({"host": HOST, "agents": ags}) + "\n"
             for t in (t for _, t in ms.values() if t):
-                p = pipes.get(t)
-                if (p is None or p.poll() is not None) and time.time() - started.get(t, 0) > 60:
-                    started[t] = time.time()
-                    p = pipes[t] = subprocess.Popen(
-                        ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", t,
-                         "python3 -u -c " + shlex.quote(RELAY_SINK)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL, text=True, **CHILD)
+                p = LINKS.get(t)  # down: follow restarts it, and the next change or 20 s resends
                 try:
                     if p and p.poll() is None:
                         p.stdin.write(line)

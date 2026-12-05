@@ -337,9 +337,15 @@ if not q.WIN:
     subprocess.run(["sh", "-c", "python3 -c " + q.shlex.quote(q.KEEP_NEWEST) + " " + q.shlex.quote(q.REMOTE_STATE)],
                    input='{"saved": 1}', text=True, env=env, check=True)
     assert open(x + "/s/herdr/plugins/benjmhart.queues/queues.json").read() == '{"saved": 1}'
-    subprocess.run(["sh", "-c", "python3 -c " + q.shlex.quote(q.RELAY_SINK)], input='{"host": "pc", "agents": []}\n',
-                   text=True, env=env, check=True)
+    subprocess.run(["sh", "-c", "python3 -u -c " + q.shlex.quote(q.LINK) + f' "{q.REMOTE_REQUESTS}"'],
+                   input='{"host": "pc", "agents": []}\n', text=True, env=env, check=True, timeout=10)  # ends at stdin EOF
     assert os.path.exists(x + "/s/herdr/plugins/benjmhart.queues/relay/pc.json")
+    lk = subprocess.Popen(["sh", "-c", "python3 -u -c " + q.shlex.quote(q.LINK) + f' "{q.REMOTE_REQUESTS}"'],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    q.time.sleep(0.5)
+    open(x + "/s/herdr/plugins/benjmhart.queues/jump", "a").write("pc w1:p1\n")
+    assert lk.stdout.readline() == "pc w1:p1\n"  # one ssh carries the jump requests too
+    lk.stdin.close(); assert lk.wait(timeout=5) == 0
     out = subprocess.run(["sh", "-c", f'echo "{q.REMOTE_REQUESTS}"'], capture_output=True, text=True, env=env).stdout
     assert out.strip() == x + "/s/herdr/plugins/benjmhart.queues/jump"
     os.makedirs(x + "/c/herdr/plugins/config/benjmhart.machine-icons")
