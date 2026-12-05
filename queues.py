@@ -2177,8 +2177,9 @@ def follow(label, ms):
     shown_by, target = ms[label]
     path = os.path.expanduser(REQUESTS) if not target else REMOTE_REQUESTS
     cmd = [sys.executable, "-u", "-c", TAIL, path] if not target else [
-        "ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", target,
-        "python3 -u -c " + shlex.quote(LINK) + f' "{path}"']
+        # its own connection, off the shared ControlMaster: sshd's MaxSessions (10) stays for agents' bursts
+        "ssh", "-o", "BatchMode=yes", "-o", "ControlPath=none", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10",
+        target, "python3 -u -c " + shlex.quote(LINK) + f' "{path}"']
     by_host = {h: lab for lab, (h, _) in ms.items()}
     while True:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
