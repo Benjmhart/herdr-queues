@@ -93,6 +93,8 @@ assert q.need(D("done")) == "done" and q.need(D("done", queues_seen="7")) == "do
 assert q.need(D("done", queues_asks="1")) == "asks" and q.need(D("idle", queues_asks="1")) == "asks_seen"
 assert q.need(D("done", queues_bg="1")) == "background" and q.need(D("idle")) == "idle" and q.need(D("working")) == "working"
 assert q.mark_of(D("done", queues_seen="7"), False) == "✓ " and q.mark_of(D("working"), True) == q.SPIN[0] + " "
+assert not q.asks_text('Done.\n\nThe next HN "Who is hiring?" check runs Dec 7.') and not q.asks_text("Ok.\n\nThe “Why?” card and `a?b` are fixed.")
+assert q.asks_text('Done.\n\nShall I run "make"?')
 assert q.asks_text("Done.\n\nShall I push it?") and not q.asks_text("Is it? Yes.\n\nAll pushed.")
 assert q.BG.search("-- INSERT -- ⏵⏵ auto mode on · 1 shell · ← 2 agents") and not q.BG.search("· ← 2 agents")
 assert q.BG.search("-- INSERT -- ⏵⏵ auto mode on · 1 monitor · ← 1 agent")  # trstn-meta 2026-12-03

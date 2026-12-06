@@ -828,6 +828,9 @@ ASK = re.compile(r"\b(?:tell me|let me know|reply with|send me|your call)\b|(?:^
 CODE = re.compile(r"^(?:```|    |\t)")
 
 
+QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”|`[^`\n]*`')
+
+
 def asks_text(text):
     """The last paragraph of a reply asks something: a question, or a request to you. A command block at the end (an
     agent's "Run:" followed by the command) is skipped for the prose before it."""
@@ -835,7 +838,8 @@ def asks_text(text):
     while len(paras) > 1 and CODE.match(paras[-1]):
         paras.pop()
     last = paras[-1] if paras else ""
-    return "?" in last or bool(ASK.search(last))
+    # a "?" inside quotes or code is a title, not a question: 'the next HN "Who is hiring?" check' (station-maintenance)
+    return "?" in QUOTED.sub("", last) or bool(ASK.search(last))
 
 
 BG = re.compile(r"· \d+ (shells?|monitors?|background tasks?)\b")  # a Monitor too (trstn-meta, 2026-12-03)
