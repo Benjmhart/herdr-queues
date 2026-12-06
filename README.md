@@ -11,6 +11,11 @@ you something, ✓ done, a spinner while it works), its machine's icon and its w
 apart by their lanes, `[urgent]` and `[chores]`. Over it, the popup (your key, below): a tab per queue, the waiting
 agents first, each with what it needs. (Made-up agents in a throwaway herdr.)
 
+![Demo: open the popup, switch queues, search "blo", Enter focuses the blog agent](docs/demo.gif)
+
+In motion: the popup opens on 🔥 priority, moves to 🔧 work (this machine's agents and devbox's together), `/` searches
+every agent, Enter jumps to the match.
+
 - **A queue lists all its agents**, the waiting ones first: blocked (`!`, it asked you something), then done (`✓`, it
   finished). **Your own order:** `J` / `K` (or the ▲ ▼ buttons) move the selected agent down or up, and from then on
   the queue keeps your order; agents you never placed follow it, by status. Inactive agents sit at the bottom. The number on a tab counts the waiting ones. `a` narrows the list to the waiting ones.
