@@ -396,6 +396,10 @@ shown in brackets between the machine icon and the workspace name, `🐺 [urgent
     python3 queues.py lane here chores      # run inside the agent's own pane
     python3 queues.py lane w5:p3 none       # clear it
 
+A script or an agent files one into a queue the same way (a new queue is made; `unsorted` takes it out):
+
+    python3 queues.py put here personal
+
 A lane follows the agent as its queue does (by its session and terminal, synced to every machine). Put `{lane}` in your
 label template to place it yourself; a template without it gets it just before `{workspace}`.
 

@@ -2091,6 +2091,15 @@ def request(*fields):
         pass
 
 
+def cli_agent(pane):
+    """The agent in PANE on this machine ("here" is $HERDR_PANE_ID), for the per-agent commands; exits if none."""
+    pid = os.environ.get("HERDR_PANE_ID", "") if pane == "here" else pane
+    a = next((a for a in real(json.loads(herdr(None, "agent", "list"))["result"]["agents"]) if a["pane_id"] == pid), None)
+    if not a:
+        sys.exit(f"herdr-queues: no agent in pane {pid!r} on this machine")
+    return a
+
+
 def die_with_parent():
     """Linux: the ssh exits when the watcher does, instead of tailing on forever."""
     try:
@@ -3230,13 +3239,19 @@ def main(cmd):
             state.get("icons", {}).pop(name, None)
         save(state)
         print(json.dumps(state.get("icons", {}), ensure_ascii=False))
+    elif cmd == "put":  # queues.py put PANE QUEUE|unsorted: file an agent on this machine; PANE "here" is $HERDR_PANE_ID
+        if len(sys.argv) < 4:
+            sys.exit("usage: queues.py put PANE QUEUE|unsorted")
+        a = cli_agent(sys.argv[2])
+        state = load()
+        put(state, a, " ".join(sys.argv[3:]))
+        save(state)
+        refresh()
+        print(queue_of(state, a))
     elif cmd == "lane":  # queues.py lane PANE NAME|none: tag an agent on this machine; PANE "here" is $HERDR_PANE_ID
         if len(sys.argv) < 4:
             sys.exit("usage: queues.py lane PANE NAME|none")
-        pid = os.environ.get("HERDR_PANE_ID", "") if sys.argv[2] == "here" else sys.argv[2]
-        a = next((a for a in real(json.loads(herdr(None, "agent", "list"))["result"]["agents"]) if a["pane_id"] == pid), None)
-        if not a:
-            sys.exit(f"herdr-queues: no agent in pane {pid!r} on this machine")
+        a = cli_agent(sys.argv[2])
         state = load()
         set_lane(state, a, "" if sys.argv[3] == "none" else " ".join(sys.argv[3:]))
         save(state)
@@ -3245,10 +3260,7 @@ def main(cmd):
     elif cmd in HAND:  # queues.py revisit|pin PANE on|off: flag an agent on this machine; PANE "here" = $HERDR_PANE_ID
         if len(sys.argv) < 4 or sys.argv[3] not in ("on", "off"):
             sys.exit(f"usage: queues.py {cmd} PANE on|off")
-        pid = os.environ.get("HERDR_PANE_ID", "") if sys.argv[2] == "here" else sys.argv[2]
-        a = next((a for a in real(json.loads(herdr(None, "agent", "list"))["result"]["agents"]) if a["pane_id"] == pid), None)
-        if not a:
-            sys.exit(f"herdr-queues: no agent in pane {pid!r} on this machine")
+        a = cli_agent(sys.argv[2])
         state = load()
         set_flag(state, a, cmd, sys.argv[3] == "on")
         save(state)
@@ -3257,10 +3269,7 @@ def main(cmd):
     elif cmd == "refresh":  # herdr runs it on agent changes, renames and focus: this machine's tokens now
         refresh()
     elif cmd == "park" and sys.argv[2:3] not in ([], ["on"], ["off"]):  # queues.py park PANE|here: park it now
-        pid = os.environ.get("HERDR_PANE_ID", "") if sys.argv[2] == "here" else sys.argv[2]
-        a = next((a for a in real(json.loads(herdr(None, "agent", "list"))["result"]["agents"]) if a["pane_id"] == pid), None)
-        if not a:
-            sys.exit(f"herdr-queues: no agent in pane {pid!r} on this machine")
+        a = cli_agent(sys.argv[2])
         ws = json.loads(herdr(None, "workspace", "list"))["result"]["workspaces"]
         a.update(machine="", host=HOST, workspace=next((w.get("label") for w in ws if w["workspace_id"] == a.get("workspace_id")), None))
         state = load()
