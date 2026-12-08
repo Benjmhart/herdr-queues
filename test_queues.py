@@ -440,9 +440,9 @@ finally:
 _a = {"pane_id": "w1:p1", "terminal_id": "T9", "tokens": {"machine_icon": "🐺"}}
 assert q.sidebar_name({}, _a, "game-dev") == "game-dev 🐺"
 _s = {}; q.set_lane(_s, _a, "GT"); assert q.sidebar_name(_s, _a, "game-dev") == "[GT] game-dev 🐺"
-_h, _home = os.environ.get("HOME"), tempfile.mkdtemp()
+_h, _home = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}, tempfile.mkdtemp()
 try:
-    os.environ["HOME"] = _home
+    os.environ["HOME"] = os.environ["USERPROFILE"] = _home   # Windows' expanduser reads USERPROFILE
     assert q.submit_key() == "enter"   # no keybindings.json: Claude's default
     os.makedirs(os.path.join(_home, ".claude", "projects", "p"))
     open(os.path.join(_home, ".claude", "keybindings.json"), "w").write(
@@ -455,5 +455,6 @@ try:
     open(_t, "a").write('{"type": "user", "message": {"content": "the first"}}\n')
     assert not q.asks("S7"), "you answered"
 finally:
-    os.environ["HOME"] = _h
+    for _k, _v in _h.items():
+        os.environ.pop(_k, None) if _v is None else os.environ.__setitem__(_k, _v)
 print("ok")
