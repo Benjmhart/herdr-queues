@@ -403,6 +403,12 @@ A script or an agent files one into a queue the same way (a new queue is made; `
 A lane follows the agent as its queue does (by its session and terminal, synced to every machine). Put `{lane}` in your
 label template to place it yourself; a template without it gets it just before `{workspace}`.
 
+Claude Code's session name follows: the watcher renames each idle Claude session on its machine to
+`[lane] workspace icon` (its `/rename`, typed only while the box is empty and the pane isn't focused), so Remote Control
+and other sessions' `ListAgents` tell the lanes apart too. A launcher can name a new session the same way:
+
+    claude --name "$(python3 queues.py name here)"
+
 The queue headings have a template of their own (also in `,` settings, "heading text"):
 
     python3 queues.py heading                                          # show it: {arrow} {icon} {name} {active}

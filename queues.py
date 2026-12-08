@@ -25,6 +25,7 @@ each with one line of what it needs. Enter jumps to the agent, switching the her
   queues.py spin         the spinner (herdr starts it with the server)
   queues.py entries on|off   experimental: each queue heading an entry of its own; clicking it collapses the queue
   queues.py lane PANE NAME|none   tag one agent (PANE "here": this pane), shown before its workspace
+  queues.py name PANE|here        the Claude session name for it, "[lane] workspace icon" (kept in step)
   queues.py label [F]    the sidebar's $queues_label template, e.g. "{queue}{machine} {workspace} {folder}" (any pane
                          token by name); "default" resets
 
@@ -809,7 +810,8 @@ def last_reply(sid):
                 e = json.loads(ln)
             except ValueError:
                 continue
-            if e.get("type") == "user" and not any(c.get("type") == "tool_result" for c in
+            # isMeta: Claude Code's own note, not you (a /rename adds one: name_sync must not clear a question)
+            if e.get("type") == "user" and not e.get("isMeta") and not any(c.get("type") == "tool_result" for c in
                                                    (e.get("message") or {}).get("content") or [] if isinstance(c, dict)):
                 return None  # you spoke after it
             if e.get("type") != "assistant":
@@ -930,6 +932,53 @@ def session_name(machine, pane):
         if "--name" in argv[:-1]:
             return argv[argv.index("--name") + 1]
     return None
+
+
+def submit_key():
+    """Claude's submit key from ~/.claude/keybindings.json: Ben's Enter is a newline and alt+enter submits."""
+    try:
+        kb = json.load(open(os.path.expanduser("~/.claude/keybindings.json"), encoding="utf-8"))
+        chat = [b["bindings"] for b in kb["bindings"] if b.get("context") == "Chat"]
+        return next(k for k in ("alt+enter", "shift+enter", "ctrl+enter") if any(c.get(k) == "chat:submit" for c in chat))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        return "enter"
+
+
+# Remote Control lists sessions by their Claude name, so it follows the sidebar's (Ben 2026-12-08: "the remote-control
+# names do not correspond to the herdr-queues names ... game dev and mlabs management lanes need tags").
+def sidebar_name(state, a, ws):
+    """'[lane] workspace icon', as the claude() launcher names a session ('workspace icon') plus the lane."""
+    ln, icon = lane(state, a), (a.get("tokens") or {}).get("machine_icon") or machine_icons().get(HOST, "")
+    return " ".join(x for x in (f"[{ln}]" if ln else "", ws, icon) if x)
+
+
+RENAMED = {}   # pane: when name_sync last typed a /rename into it
+
+
+def name_sync(ags, wait=600):
+    """/rename each idle claude on this machine whose session name isn't its sidebar name. Only with an empty box and
+    nobody's focus on it, so nothing can join your typing; tried once per pane in `wait` s. Names changed."""
+    state, done = load(), []
+    wsn = {w["workspace_id"]: w.get("label") or w["workspace_id"]
+           for w in json.loads(herdr(None, "workspace", "list"))["result"]["workspaces"]}
+    for a in real(ags):
+        p = a["pane_id"]
+        if a.get("agent") != "claude" or a.get("agent_status") != "idle" or a.get("focused") or \
+                time.time() - RENAMED.get(p, 0) < wait or not a.get("workspace_id") in wsn:
+            continue
+        want = sidebar_name(state, a, wsn[a["workspace_id"]])
+        if session_name(None, p) == want or draft(p):
+            continue
+        RENAMED[p] = time.time()
+        herdr(None, "pane", "send-text", p, "/rename " + want)
+        time.sleep(0.5)
+        herdr(None, "agent", "send-keys", p, submit_key())
+        time.sleep(1.5)
+        if draft(p):   # not taken: leave no draft behind (nobody types in an unfocused pane)
+            herdr(None, "agent", "send-keys", p, "c-u")
+        else:
+            done.append(want)
+    return done
 
 
 def submit(machine, pane, text):
@@ -2278,11 +2327,15 @@ def perm_watch(every=2):
     so the event-driven refresh never looks (mlabs-marketing, Ben 2026-11-20: "agents that are blocked that are marked
     as still running"). Every 2 s (15 s in 0.45: Ben 2026-11-21 "the biggest problem is the length of the delay"), the
     screen of each claude herdr calls working or that carries the mark (a screen read is ~2 ms); a change in what it
-    shows re-tokens the sidebar."""
+    shows re-tokens the sidebar. Every 30 s it also keeps Claude's session names in step with the sidebar (name_sync)."""
+    n = 0
     while True:
         time.sleep(every)
         try:
             ags = json.loads(herdr(None, "agent", "list", timeout=4))["result"]["agents"]
+            n += 1
+            if n % 15 == 1:   # every 30 s
+                name_sync(ags)
             ch = perm_changes(ags) + draft_changes(ags)
             if ch:
                 call(None, ch)
@@ -3248,6 +3301,11 @@ def main(cmd):
         save(state)
         refresh()
         print(queue_of(state, a))
+    elif cmd == "name":  # queues.py name PANE|here: the session name for it, "[lane] workspace icon" (the claude() launcher)
+        pid = os.environ.get("HERDR_PANE_ID", "") if sys.argv[2:3] in (["here"], []) else sys.argv[2]
+        p = json.loads(herdr(None, "pane", "get", pid))["result"]["pane"]
+        ws = json.loads(herdr(None, "workspace", "get", p["workspace_id"]))["result"]["workspace"]
+        print(sidebar_name(load(), dict(p, host=HOST), ws.get("label") or p["workspace_id"]))
     elif cmd == "lane":  # queues.py lane PANE NAME|none: tag an agent on this machine; PANE "here" is $HERDR_PANE_ID
         if len(sys.argv) < 4:
             sys.exit("usage: queues.py lane PANE NAME|none")

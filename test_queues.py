@@ -436,4 +436,24 @@ try:
     assert not q.screen_ready("carbon", "w1:p1")
 finally:
     q.herdr = _rd
+# session names follow the sidebar (Ben 2026-12-08): "[lane] workspace icon"; a /rename's isMeta note is not you
+_a = {"pane_id": "w1:p1", "terminal_id": "T9", "tokens": {"machine_icon": "🐺"}}
+assert q.sidebar_name({}, _a, "game-dev") == "game-dev 🐺"
+_s = {}; q.set_lane(_s, _a, "GT"); assert q.sidebar_name(_s, _a, "game-dev") == "[GT] game-dev 🐺"
+_h, _home = os.environ.get("HOME"), tempfile.mkdtemp()
+try:
+    os.environ["HOME"] = _home
+    assert q.submit_key() == "enter"   # no keybindings.json: Claude's default
+    os.makedirs(os.path.join(_home, ".claude", "projects", "p"))
+    open(os.path.join(_home, ".claude", "keybindings.json"), "w").write(
+        '{"bindings": [{"context": "Chat", "bindings": {"enter": "chat:newline", "alt+enter": "chat:submit"}}]}')
+    assert q.submit_key() == "alt+enter"
+    _t = os.path.join(_home, ".claude", "projects", "p", "S7.jsonl")
+    _ask = '{"type": "assistant", "message": {"content": [{"type": "text", "text": "Which one should I take?"}]}}\n'
+    open(_t, "w").write(_ask + '{"type": "user", "isMeta": true, "message": {"content": "The user named this session"}}\n')
+    assert q.asks("S7"), "a /rename after a question keeps the question"
+    open(_t, "a").write('{"type": "user", "message": {"content": "the first"}}\n')
+    assert not q.asks("S7"), "you answered"
+finally:
+    os.environ["HOME"] = _h
 print("ok")
