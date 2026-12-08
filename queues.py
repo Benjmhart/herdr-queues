@@ -975,7 +975,7 @@ def name_sync(ags, wait=600):
         herdr(None, "agent", "send-keys", p, submit_key())
         time.sleep(1.5)
         if draft(p):   # not taken: leave no draft behind (nobody types in an unfocused pane)
-            herdr(None, "agent", "send-keys", p, "c-u")
+            herdr(None, "agent", "send-keys", p, "ctrl+u")
         else:
             done.append(want)
     return done
