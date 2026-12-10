@@ -107,6 +107,11 @@ print("ok")
 # a request without a question mark is still an ask (confluence-consist 2026-11-16); a report is not
 assert q.asks_text("Done.\n\nReply with pass or fail for each check.") and q.asks_text("Steps.\n\nThen run `$OPS/x.sh` and tell me what it prints.")
 assert q.asks_text("All set.\n\nPlease run:\n\n    $OPS/a.sh") and q.asks_text("Fix ready.\n\nRun:\n\n```\n$OPS/a.sh\n```")
+# an offer for later is no question (Ben 2026-12-10); a question that opens with "if" still is
+assert not q.asks_text("Fixed.\n\nIf a pointer still covers something on a real page, send me the URL and which field it was.")
+assert not q.asks_text("Done.\n\nWhen the Stripe link arrives at your inbox, let me know and I'll fill in the form. Once it's in, tell me.")
+assert q.asks_text("Done.\n\nIf you want, I can push it. Should I?") and q.asks_text("Ok.\n\nWhen it's saved, run `x`. Tell me which one you picked.")
+assert q.asks_text("Steps.\n\nThen run `$OPS/x.sh` and tell me what it prints.")
 assert not q.asks_text("Pushed `abc123`.\n\nThe tests pass and the run finished.") and not q.asks_text("Ran the suite; it passed.")
 # auto order (Ben 2026-11-16): blocked, unseen done, working, idle; a seen done is idle
 assert q.NEED["blocked"] < q.NEED["done"] < q.NEED["working"] < q.NEED["idle"] == q.NEED["done_seen"] == q.NEED["asks_seen"]

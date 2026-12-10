@@ -830,6 +830,7 @@ ASK = re.compile(r"\b(?:tell me|let me know|reply with|send me|your call)\b|(?:^
 CODE = re.compile(r"^(?:```|    |\t)")
 
 
+OFFER = re.compile(r"\s*(?:[-*]|\d+\.)?\s*(?:\*\*)?(?:if|when|whenever|once|as soon as)\b", re.I)
 QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”|`[^`\n]*`')
 
 
@@ -839,9 +840,12 @@ def asks_text(text):
     paras = [p for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
     while len(paras) > 1 and CODE.match(paras[-1]):
         paras.pop()
-    last = paras[-1] if paras else ""
-    # a "?" inside quotes or code is a title, not a question: 'the next HN "Who is hiring?" check' (station-maintenance)
-    return "?" in QUOTED.sub("", last) or bool(ASK.search(last))
+    last = QUOTED.sub("", paras[-1] if paras else "")   # a "?" in quotes or code is a title: 'the HN "Who is hiring?" check'
+    # an offer for later is no question (Ben 2026-12-10: "answering the same questions on decide over and over": decide
+    # nudged on "If a questionnaire arrives, tell me" 7 times in 5 h): a sentence that opens with if/when/once and asks
+    # nothing with "?" is dropped before looking
+    last = " ".join(x for x in re.split(r"(?<=[.!?])\s+|\n+", last) if "?" in x or not OFFER.match(x))
+    return "?" in last or bool(ASK.search(last))
 
 
 BG = re.compile(r"· \d+ (shells?|monitors?|background tasks?)\b")  # a Monitor too (trstn-meta, 2026-12-03)
