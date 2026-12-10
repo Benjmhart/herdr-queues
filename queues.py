@@ -54,14 +54,18 @@ if WIN:  # no console window flashing up for each child of a windowless (pythonw
 PLUGIN = "benjmhart.queues"
 STATE_ROOT = (os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")) if os.name != "nt" else \
     os.environ["LOCALAPPDATA"]  # where herdr puts plugin state on Windows (HERDR_PLUGIN_STATE_DIR, herdr 0.9.5)
-STATE_DIR = os.environ.get("HERDR_PLUGIN_STATE_DIR") or os.path.join(STATE_ROOT, "herdr/plugins", PLUGIN)
+# herdr's plugin variables count only when they are ours: another plugin's process running herdr-queues (agent-upgrade's
+# `herdr-queues revisit`, 2026-12-10) passes its own, and the default state read from its folder showed every agent
+# unsorted until the watcher redrew the sidebar.
+OURS = os.environ.get("HERDR_PLUGIN_ID") == PLUGIN
+STATE_DIR = (os.environ.get("HERDR_PLUGIN_STATE_DIR") if OURS else None) or os.path.join(STATE_ROOT, "herdr/plugins", PLUGIN)
 STATE = os.path.join(STATE_DIR, "queues.json")
 OLD_STATE = os.path.join(STATE_ROOT, "herdr/plugins/benjmhart.streams/streams.json")  # herdr-streams <= 0.3
 REQUESTS = os.path.join(STATE_DIR, "jump")  # "<host> <pane>" lines, followed by `queues.py watch`
 # Paths on another machine, under its own XDG_STATE_HOME: REMOTE_REQUESTS for its shell, REMOTE_STATE for KEEP_NEWEST.
 REMOTE_REQUESTS = "${XDG_STATE_HOME:-$HOME/.local/state}/herdr/plugins/" + PLUGIN + "/jump"
 HERDR = os.environ.get("HERDR_BIN_PATH", "herdr")
-STANDALONE = "HERDR_PLUGIN_ID" not in os.environ
+STANDALONE = not OURS
 HOST = socket.gethostname().split(".")[0]  # as machine-icons has it: a Mac's "name.local" is "name"
 REMOTE_STATE = "herdr/plugins/" + PLUGIN + "/queues.json"
 try:  # a regex, not tomllib: macOS's own python3 is 3.9, and tomllib is 3.11+

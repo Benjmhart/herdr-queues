@@ -463,3 +463,15 @@ finally:
     for _k, _v in _h.items():
         os.environ.pop(_k, None) if _v is None else os.environ.__setitem__(_k, _v)
 print("ok")
+
+# another plugin's variables are not ours (2026-12-10: agent-upgrade's `herdr-queues revisit` read its empty folder)
+def _dirs(pid):
+    env = dict(os.environ, HERDR_PLUGIN_ID=pid, HERDR_PLUGIN_STATE_DIR="/nowhere")
+    code = "import importlib.util as u,sys;s=u.spec_from_file_location('q',sys.argv[1]);m=u.module_from_spec(s);" \
+           "s.loader.exec_module(m);print(m.STATE_DIR, m.STANDALONE)"
+    return subprocess.run([sys.executable, "-c", code, os.path.join(os.path.dirname(os.path.abspath(__file__)), "queues.py")],
+                          env=env, capture_output=True, text=True).stdout.split()
+_o = _dirs("benjmhart.agent-upgrade")
+assert _o[0].endswith("herdr/plugins/benjmhart.queues") and _o[1] == "True", _o
+assert _dirs("benjmhart.queues") == ["/nowhere", "False"]
+print("plugin env ok")
