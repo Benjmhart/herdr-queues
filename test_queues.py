@@ -472,6 +472,6 @@ def _dirs(pid):
     return subprocess.run([sys.executable, "-c", code, os.path.join(os.path.dirname(os.path.abspath(__file__)), "queues.py")],
                           env=env, capture_output=True, text=True).stdout.split()
 _o = _dirs("benjmhart.agent-upgrade")
-assert _o[0].endswith("herdr/plugins/benjmhart.queues") and _o[1] == "True", _o
+assert _o[0].replace("\\", "/").endswith("herdr/plugins/benjmhart.queues") and _o[1] == "True", _o
 assert _dirs("benjmhart.queues") == ["/nowhere", "False"]
 print("plugin env ok")
