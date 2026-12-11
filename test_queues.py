@@ -475,3 +475,16 @@ _o = _dirs("benjmhart.agent-upgrade")
 assert _o[0].replace("\\", "/").endswith("herdr/plugins/benjmhart.queues") and _o[1] == "True", _o
 assert _dirs("benjmhart.queues") == ["/nowhere", "False"]
 print("plugin env ok")
+
+# a killed herdr --machine call's socket goes; a live process's stays (2026-12-10: 1259 left in TMPDIR)
+if not q.WIN:
+  _td = tempfile.mkdtemp(); _old = q.tempfile.tempdir; q.tempfile.tempdir = _td
+  _dead = subprocess.Popen([sys.executable, "-c", ""]); _dead.wait()
+  for _p in (_dead.pid, os.getpid()):
+      open(os.path.join(_td, f"herdr-api-ssh-{_p}-abc.sock"), "w").close()
+  q.unlink_api_socks()
+  assert os.listdir(_td) == [f"herdr-api-ssh-{os.getpid()}-abc.sock"], os.listdir(_td)
+  q.unlink_api_socks(os.getpid())
+  assert os.listdir(_td) == []
+  q.tempfile.tempdir = _old
+  print("api socks ok")
