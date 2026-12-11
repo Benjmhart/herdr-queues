@@ -31,7 +31,7 @@ each with one line of what it needs. Enter jumps to the agent, switching the her
 
 Standard library only. Data loads in a background thread, so keys never wait on the network.
 """
-import contextlib, glob, json, os, re, shlex, socket, subprocess, sys, tempfile, threading, time
+import contextlib, glob, json, os, re, shlex, shutil, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 try:
     import curses
@@ -83,23 +83,25 @@ PANE = re.compile(r"^[\w:.-]{1,64}$")
 
 # --- herdr: this server plus every machine in `herdr machine list` ---------------------------------------------------
 
-# herdr --machine opens $TMPDIR/herdr-api-ssh-<pid>-<machine>.sock and removes it only on a normal exit: each call
-# killed by a timeout (a sleeping laptop) left one, 1259 on beast-arch by 2026-12-10, and tmpfiles-clean failed on them.
-def unlink_api_socks(pid="*"):
-    """The killed call's socket, or (pid "*") every one whose process is gone."""
+# herdr --machine opens $TMPDIR/herdr-api-ssh-<pid>-<machine>.sock and herdr-ssh-<pid>-<n>/ (an ssh config) and
+# removes them only on a normal exit: each call killed by a timeout (a sleeping laptop) left them, 1259 sockets and 2409
+# dirs on beast-arch by 2026-12-10, and tmpfiles-clean failed on them (herdrdev/herdr#6291).
+def unlink_ssh_leftovers(pid="*"):
+    """The killed call's socket and ssh dir, or (pid "*") every one whose process is gone."""
     if WIN:   # named pipes there; and os.kill(pid, 0) would send Ctrl-C
         return
-    for f in glob.glob(os.path.join(tempfile.gettempdir(), f"herdr-api-ssh-{pid}-*.sock")):
+    t = tempfile.gettempdir()
+    for f in glob.glob(os.path.join(t, f"herdr-api-ssh-{pid}-*")) + glob.glob(os.path.join(t, f"herdr-ssh-{pid}-*")):
         if pid == "*":
             try:
-                os.kill(int(f.rsplit("herdr-api-ssh-", 1)[1].split("-")[0]), 0)
+                os.kill(int(os.path.basename(f).split("ssh-", 1)[1].split("-")[0]), 0)
                 continue   # alive (or another user's: PermissionError)
             except ProcessLookupError:
                 pass
             except (OSError, ValueError):
                 continue
         with contextlib.suppress(OSError):
-            os.remove(f)
+            shutil.rmtree(f) if os.path.isdir(f) and not os.path.islink(f) else os.remove(f)
 
 
 def herdr(machine, *args, timeout=5):
@@ -110,7 +112,7 @@ def herdr(machine, *args, timeout=5):
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
-            unlink_api_socks(p.pid)
+            unlink_ssh_leftovers(p.pid)
             raise
     r = subprocess.CompletedProcess(cmd, p.returncode, out, err)
     if r.returncode:
@@ -2497,7 +2499,7 @@ def watch(notify=True):
         sys.exit("herdr-queues: a watcher is already running")
     ms = machines(learn=True)
     publish_version()
-    unlink_api_socks()   # what killed calls left before 0.52.2, and any other herdr client's
+    unlink_ssh_leftovers()   # what killed calls left before 0.52.2, and any other herdr client's
     if os.path.exists(STATE):  # this desk's queues are the master copy: every machine starts from them
         threading.Thread(target=push, args=(load(), ms, ""), daemon=True).start()
     for label in ms:

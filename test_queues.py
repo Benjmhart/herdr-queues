@@ -482,9 +482,10 @@ if not q.WIN:
   _dead = subprocess.Popen([sys.executable, "-c", ""]); _dead.wait()
   for _p in (_dead.pid, os.getpid()):
       open(os.path.join(_td, f"herdr-api-ssh-{_p}-abc.sock"), "w").close()
-  q.unlink_api_socks()
+  os.makedirs(os.path.join(_td, f"herdr-ssh-{_dead.pid}-0")); open(os.path.join(_td, f"herdr-ssh-{_dead.pid}-0", "config"), "w").close()
+  q.unlink_ssh_leftovers()
   assert os.listdir(_td) == [f"herdr-api-ssh-{os.getpid()}-abc.sock"], os.listdir(_td)
-  q.unlink_api_socks(os.getpid())
+  q.unlink_ssh_leftovers(os.getpid())
   assert os.listdir(_td) == []
   q.tempfile.tempdir = _old
   print("api socks ok")
