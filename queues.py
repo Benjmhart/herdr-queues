@@ -1493,14 +1493,21 @@ def focused():
                                           "tokens": {"queues_seen": str(a.get("state_change_seq"))}})
             refresh(fresh_info=False)
         return
+    try:
+        back = open(last).read().strip()
+    except OSError:
+        back = ""
+    if back and back not in {p.get("workspace_id") for p in panes.values()}:
+        # the workspace you were on closed (an agent restarted) and herdr moved focus to its neighbour, this heading:
+        # no click, so no toggle (Ben 2026-12-11: "the folders keep un-collapsing and re-collapsing on their own")
+        return
     state = load()
     setting(state, "collapse", [q])
     save(state)
     try:
-        back = open(last).read().strip()
         if back:
             sock("workspace.focus", {"workspace_id": back})
-    except (OSError, RuntimeError, ValueError):
+    except (RuntimeError, ValueError):
         pass
     refresh(fresh_info=False)
 

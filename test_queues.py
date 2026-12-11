@@ -489,3 +489,17 @@ if not q.WIN:
   assert os.listdir(_td) == []
   q.tempfile.tempdir = _old
   print("api socks ok")
+
+# a heading toggles on a click only: focus that lands on it because your workspace closed is no click (Ben 2026-12-11)
+def _focus(back, open_ws):
+    calls, s = [], {"queues": ["work"], "members": {}, "collapsed": []}
+    d = tempfile.mkdtemp(); q.STATE_DIR = d; open(os.path.join(d, "last_focus"), "w").write(back)
+    panes = [{"pane_id": "h", "workspace_id": "wh", "tokens": {"queues_heading_for": "work"}}] + \
+            [{"pane_id": "p" + w, "workspace_id": w, "tokens": {}} for w in open_ws]
+    q.sock = lambda m, p: calls.append(m) or {"result": {"panes": panes}}
+    q.load, q.save, q.refresh = (lambda: s), (lambda x: None), (lambda **k: None)
+    os.environ["HERDR_PLUGIN_EVENT_JSON"] = '{"data": {"pane_id": "h", "workspace_id": "wh"}}'
+    q.focused()
+    return s["collapsed"], calls
+assert _focus("w1", ["w1"]) == (["work"], ["pane.list", "workspace.focus"])  # clicked: toggled, focus handed back
+assert _focus("w1", ["w2"]) == ([], ["pane.list"])  # w1 closed, herdr moved focus here: left alone
