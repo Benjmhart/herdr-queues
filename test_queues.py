@@ -490,16 +490,28 @@ if not q.WIN:
   q.tempfile.tempdir = _old
   print("api socks ok")
 
-# a heading toggles on a click only: focus that lands on it because your workspace closed is no click (Ben 2026-12-11)
+# a heading toggles on a click only: focus that lands on it because your workspace closed is no click (Ben 2026-12-11);
+# a step from the entry next to it goes on past it, or back at either end of the list
+H = lambda p, qn, r: {"pane_id": p, "workspace_id": "w" + p, "tokens": {"queues_heading_for": qn, "queues_heading_host": q.HOST, "queues_rank": r}}
+G = lambda p, r, **t: {"pane_id": p, "workspace_id": "w" + p, "tokens": dict(queues_rank=r, **t)}
+rows = [H("h1", "a", "000-"), G("x", "000-2-x"), G("y", "000-2-y"), H("h2", "b", "001-"), H("h3", "c", "002-"),
+        G("z", "002-2-z"), G("gone", "002-2-zz", queues_inactive="1")]
+assert q.stepped_to(rows, "h2", "wy") == "wz"  # down, past the empty queue's heading
+assert q.stepped_to(rows, "h3", "wz") == "wy"  # up, past h2
+assert q.stepped_to(rows, "h1", "wx") == "wx"  # the top: back where you were
+assert q.stepped_to(rows, "h2", "wx") is None  # not next to it: a click
+assert q.stepped_to(rows + [dict(G("r", "001-2-r"), host="far")], "h2", "wy") == "wy"  # another machine's: back
 def _focus(back, open_ws):
     calls, s = [], {"queues": ["work"], "members": {}, "collapsed": []}
     d = tempfile.mkdtemp(); q.STATE_DIR = d; open(os.path.join(d, "last_focus"), "w").write(back)
     panes = [{"pane_id": "h", "workspace_id": "wh", "tokens": {"queues_heading_for": "work"}}] + \
             [{"pane_id": "p" + w, "workspace_id": w, "tokens": {}} for w in open_ws]
-    q.sock = lambda m, p: calls.append(m) or {"result": {"panes": panes}}
-    q.load, q.save, q.refresh = (lambda: s), (lambda x: None), (lambda **k: None)
+    ags = [dict(H("h", "work", "000-"), workspace_id="wh")] + [dict(G("p" + w, "000-2-" + w), workspace_id=w) for w in ("w1", "w2", "w3")]
+    q.sock = lambda m, p: calls.append((m, p.get("workspace_id"))) or {"result": {"panes": panes, "agents": ags}}
+    q.load, q.save, q.refresh, q.others = (lambda: s), (lambda x: None), (lambda **k: None), (lambda: [])
     os.environ["HERDR_PLUGIN_EVENT_JSON"] = '{"data": {"pane_id": "h", "workspace_id": "wh"}}'
     q.focused()
-    return s["collapsed"], calls
-assert _focus("w1", ["w1"]) == (["work"], ["pane.list", "workspace.focus"])  # clicked: toggled, focus handed back
-assert _focus("w1", ["w2"]) == ([], ["pane.list"])  # w1 closed, herdr moved focus here: left alone
+    return s["collapsed"], [c for c in calls if c[0] == "workspace.focus"]
+assert _focus("w3", ["w3"]) == (["work"], [("workspace.focus", "w3")])  # clicked from further down: toggled, focus handed back
+assert _focus("w1", ["w1"]) == ([], [("workspace.focus", "w1")])  # a step up onto the top heading: back, no toggle
+assert _focus("w1", ["w2"]) == ([], [])  # w1 closed, herdr moved focus here: left alone

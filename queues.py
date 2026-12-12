@@ -1501,6 +1501,14 @@ def focused():
         # the workspace you were on closed (an agent restarted) and herdr moved focus to its neighbour, this heading:
         # no click, so no toggle (Ben 2026-12-11: "the folders keep un-collapsing and re-collapsing on their own")
         return
+    try:
+        if back:
+            step = stepped_to(sock("agent.list", {})["result"]["agents"] + others(), pane, back)
+            if step:  # a step (keys) from the entry next to it: on past it, or back where you were at either end
+                sock("workspace.focus", {"workspace_id": step})
+                return
+    except (RuntimeError, ValueError, KeyError):
+        pass
     state = load()
     setting(state, "collapse", [q])
     save(state)
@@ -1510,6 +1518,28 @@ def focused():
     except (RuntimeError, ValueError):
         pass
     refresh(fresh_info=False)
+
+
+def stepped_to(agents, head, back):
+    """Focus came to heading `head` from workspace `back`. Next to it in the sidebar: a step through the list (herdr's
+    keys), not a click, so the workspace to go on to: the next entry past the heading in the same direction, past any
+    other headings, else `back` (the heading ends the list). Anything else is a click: None. Herdr can't tell a click
+    from a step (Ben 2026-12-11: a step onto a heading goes on to the next workspace, as herdr's users step through it).
+    ponytail: a click on the heading right next to you is a step too (collapse that queue from the popup); a step
+    from or onto another machine's agent goes back to `back`, not on."""
+    rows = sorted((a for a in agents if not (a.get("tokens") or {}).get(TOKEN)
+                   and (a.get("tokens") or {}).get("queues_heading_host") in (None, HOST)),
+                  key=lambda a: (a.get("tokens") or {}).get("queues_rank") or "~")
+    local = lambda a: a.get("host") in (None, HOST)
+    i = next((n for n, a in enumerate(rows) if a["pane_id"] == head and local(a)), None)
+    j = next((n for n, a in enumerate(rows) if a.get("workspace_id") == back and local(a)
+              and not (a.get("tokens") or {}).get("queues_heading_for")), None)
+    if i is None or j is None or abs(i - j) != 1:
+        return None
+    for a in rows[i + 1:] if i > j else rows[:i][::-1]:
+        if not (a.get("tokens") or {}).get("queues_heading_for"):
+            return a["workspace_id"] if local(a) else back
+    return back
 
 
 def refresh(fresh_info=True):
