@@ -513,3 +513,12 @@ q.call = lambda m, reqs: _sent.extend(reqs)
 q.refresh_once(fresh_info=False)
 q.herdr, q.load, q.call, q.entries_sync, q.learn, q.STATE = _old
 assert any(r[0] == "pane.report_metadata" and r[1]["tokens"].get("queues_inactive") == "1" for r in _sent), _sent
+# a Claude session parked into a background job: the pane shows the job's session (Ben 2026-12-12, resume-maker's 🪫)
+_sd = tempfile.mkdtemp()
+for _n, _d in {"1": {"sessionId": "old", "parkedJobId": "j1"}, "2": {"sessionId": "new", "jobId": "j1"},
+               "3": {"sessionId": "loop", "parkedJobId": "j2"}, "4": {"sessionId": "x", "jobId": "j2", "parkedJobId": "j3"},
+               "5": {"sessionId": "y", "jobId": "j3", "parkedJobId": "j2"}}.items():
+    open(os.path.join(_sd, _n + ".json"), "w").write(_j.dumps(_d))
+assert q.live_sid("old", _sd) == "new" and q.live_sid("new", _sd) == "new" and q.live_sid("other", _sd) == "other"
+assert q.live_sid("loop", _sd) in ("x", "y") and q.live_sid(None, _sd) is None  # a cycle ends
+print("live sid ok")

@@ -811,7 +811,7 @@ def usage_of(sid):
 
 
 def info(a, state):
-    sid = (a.get("agent_session") or {}).get("value")
+    sid = sid_of(a)
     raw = {"model": model_of(sid) if sid else None, "gitstatus": git_of(a.get("foreground_cwd") or a.get("cwd")),
            "usage": usage_of(sid) if sid else None}
     b = state.get("badges", {})
@@ -938,7 +938,29 @@ PARK_EXIT_AGAIN = 60  # s: /exit typed again if the agent is still there (the fi
 
 
 def sid_of(a):
-    return (a.get("agent_session") or {}).get("value")
+    return live_sid((a.get("agent_session") or {}).get("value"))
+
+
+def live_sid(sid, sessions="~/.claude/sessions"):
+    """The session the pane shows: herdr's id, or the background job Claude Code parked it into (its sessions file's
+    parkedJobId; the pane then shows the fork, a new session id herdr doesn't report). Ben 2026-12-12: resume-maker at
+    51% got no 🪫, as its context was read from the session it left at 08:40.
+    ponytail: this machine's sessions only: another machine's agent keeps herdr's id."""
+    if not sid:
+        return sid
+    by = {}
+    for f in glob.glob(os.path.join(os.path.expanduser(sessions), "*.json")):
+        try:
+            with open(f) as fh:
+                d = json.load(fh)
+            by[d["sessionId"]] = d
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    seen = set()
+    while sid not in seen and (job := (by.get(sid) or {}).get("parkedJobId")):
+        seen.add(sid)
+        sid = next((k for k, d in by.items() if d.get("jobId") == job), sid)
+    return sid
 
 
 def park_ready(text):
