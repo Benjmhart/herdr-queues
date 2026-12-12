@@ -515,3 +515,13 @@ def _focus(back, open_ws):
 assert _focus("w3", ["w3"]) == (["work"], [("workspace.focus", "w3")])  # clicked from further down: toggled, focus handed back
 assert _focus("w1", ["w1"]) == ([], [("workspace.focus", "w1")])  # a step up onto the top heading: back, no toggle
 assert _focus("w1", ["w2"]) == ([], [])  # w1 closed, herdr moved focus here: left alone
+# refresh_once hides from the state as it is when it writes: a click while it read the agents was undone (Ben 2026-12-12)
+_reads, _sent = iter([{"queues": ["work"], "members": {}, "sort": "queues", "headings": "queue", "entries": True},
+                      {"queues": ["work"], "members": {}, "sort": "queues", "headings": "queue", "entries": True, "collapsed": [q.UNSORTED]}]), []
+_old = q.herdr, q.load, q.call, q.entries_sync, q.learn, q.STATE
+q.herdr = lambda m, *a, **k: _j.dumps({"result": {"agents": [A("p9", "w9", "idle")], "workspaces": [{"workspace_id": "w9"}]}})
+q.load, q.learn, q.entries_sync, q.STATE = lambda: next(_reads), lambda st, l: False, lambda st, l: None, __file__
+q.call = lambda m, reqs: _sent.extend(reqs)
+q.refresh_once(fresh_info=False)
+q.herdr, q.load, q.call, q.entries_sync, q.learn, q.STATE = _old
+assert any(r[0] == "pane.report_metadata" and r[1]["tokens"].get("queues_inactive") == "1" for r in _sent), _sent

@@ -1593,6 +1593,7 @@ def refresh_once(fresh_info=True):
                 t = info(a, state)
                 reqs.append(["pane.report_metadata", {"pane_id": a["pane_id"], "source": INFO, "tokens": t}])
                 a["tokens"] = {**(a.get("tokens") or {}), **t}
+        state = load()  # read again: a heading click while this run read transcripts was undone (Ben 2026-12-12)
         call(None, changed(reqs + hiding(state, listed), before))
         entries_sync(state, listed)
 
@@ -2674,6 +2675,9 @@ def nag(ms, notify=True):
                 else:
                     seen_elsewhere += listed
                 try:
+                    # read again for each machine: a pass of ssh calls takes seconds, and a heading click meanwhile was
+                    # undone by the state read at its start (the queue reopened, or one agent stayed out; Ben 2026-12-12)
+                    state = load()
                     if state.get("sort") == "auto":  # waiting agents float up within their queue (Ben 2026-11-15)
                         hw = {a["workspace_id"] for a in heads_here}
                         rids = [w for w in ids if w not in hw]  # heading entries are placed by entries_sync
