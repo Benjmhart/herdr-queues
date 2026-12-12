@@ -2038,7 +2038,7 @@ def notify(text):
         if desktop() == "windows":
             winps("notify", text)
         else:
-            subprocess.run(["notify-send", "-a", "herdr-queues", "Agents waiting on you (mod+shift+s)", text], timeout=10)
+            subprocess.run(["notify-send", "-a", "herdr-queues", "Agents waiting on you", text], timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         pass
 

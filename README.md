@@ -16,27 +16,7 @@ agents first, each with what it needs. (Made-up agents in a throwaway herdr.)
 In motion: the popup opens on 🔥 priority, moves to 🔧 work (this machine's agents and devbox's together), `/` searches
 every agent, Enter jumps to the match.
 
-- **A queue lists all its agents**, the waiting ones first: blocked (`!`, it asked you something), then done (`✓`, it
-  finished). **Your own order:** `J` / `K` (or the ▲ ▼ buttons) move the selected agent down or up, and from then on
-  the queue keeps your order; agents you never placed follow it, by status. Inactive agents sit at the bottom. The number on a tab counts the waiting ones. `a` narrows the list to the waiting ones.
-- **The summary** is the agent's own `※ recap:` line when Claude Code printed one, else the question on its screen
-  (a permission prompt is named by its tool and description), else its last line of output.
-- **Every machine**: the server you are on plus every enabled machine in `herdr machine list`. Agents on this
-  server show bare; the rest as `machine · workspace`. A machine that doesn't answer is skipped for a minute.
-- **One line per agent**, in the Dracula palette; the list scrolls with the selection (↑↓, PgUp/PgDn, `g`/`G`),
-  and the popup opens at 98 % × 96 % of the window.
-- **Fast**: the list opens at once and fills in the background (about two seconds for five machines); keys never
-  wait on the network.
-- **Filing agents**: every agent starts in `unsorted`, which always lists all of them. `m` opens a list of the
-  other queues (or a new one) to move the selected agent into; `1`-`9` moves it straight to that queue.
-- **The mouse**: a row of buttons under the help (go, ▲, ▼, move, waiting/all, inactive, alerts, sort, new, rename, delete,
-  `<` `>`, quit) does what its key does. Click a tab to open it, a line to select it, the selected line again to go
-  to it; the wheel scrolls the list. In the move box, click a queue (outside the box cancels).
-- **Your own queues**: `n` new, `r` rename, `d` delete (its agents go back to unsorted), `<` / `>` reorder.
-  Membership follows the agent's session and terminal, and last its machine and folder, so it survives a herdr
-  restart, a `/clear`, and a restart into a new pane (an agent found by one key is given its new ones).
-
-## Install
+## Quick start (one machine)
 
 ```sh
 herdr plugin install Benjmhart/herdr-queues
@@ -58,8 +38,10 @@ command = "benjmhart.queues.search"
 description = "find any agent on any machine"
 ```
 
-Python 3 standard library only. Install it on every machine you connect to with `herdr machine`, since the popup
-runs on whichever machine the window is showing.
+Press `prefix+u`: the popup lists every agent on this machine, all in `unsorted` at first. `n` makes a queue, `m` (or
+`1`-`9`) files the selected agent into one, Enter goes to it, `/` searches, `,` opens the settings. That's all: on one
+machine there is nothing else to run or configure (Python 3 standard library only). The watcher (below) adds desktop
+notifications for agents left waiting; other machines need the setup under "Several machines".
 
 For Claude Code agents, add the permission hooks (once per machine; `hooks remove` takes them out again):
 
@@ -73,6 +55,28 @@ They mark an agent 🔴 the moment Claude opens a permission dialog, which herdr
 Sessions read hooks when they start, so restart running ones. Without the hooks the plugin finds the dialog on screen,
 within 2 s.
 
+## The popup
+
+- **A queue lists all its agents**, the waiting ones first: blocked (`!`, it asked you something), then done (`✓`, it
+  finished). **Your own order:** `J` / `K` (or the ▲ ▼ buttons) move the selected agent down or up, and from then on
+  the queue keeps your order; agents you never placed follow it, by status. Inactive agents sit at the bottom. The number on a tab counts the waiting ones. `a` narrows the list to the waiting ones.
+- **The summary** is the agent's own `※ recap:` line when Claude Code printed one, else the question on its screen
+  (a permission prompt is named by its tool and description), else its last line of output.
+- **Every machine**: the server you are on plus every enabled machine in `herdr machine list`. Agents on this
+  server show bare; the rest as `machine · workspace`. A machine that doesn't answer is skipped for a minute.
+- **One line per agent**, in the Dracula palette; the list scrolls with the selection (↑↓, PgUp/PgDn, `g`/`G`),
+  and the popup opens at 98 % × 96 % of the window.
+- **Fast**: the list opens at once and fills in the background (about two seconds for five machines); keys never
+  wait on the network.
+- **Filing agents**: every agent starts in `unsorted`, which always lists all of them. `m` opens a list of the
+  other queues (or a new one) to move the selected agent into; `1`-`9` moves it straight to that queue.
+- **The mouse**: a row of buttons under the help (go, ▲, ▼, move, waiting/all, inactive, alerts, sort, new, rename, delete,
+  `<` `>`, quit) does what its key does. Click a tab to open it, a line to select it, the selected line again to go
+  to it; the wheel scrolls the list. In the move box, click a queue (outside the box cancels).
+- **Your own queues**: `n` new, `r` rename, `d` delete (its agents go back to unsorted), `<` / `>` reorder.
+  Membership follows the agent's session and terminal, and last its machine and folder, so it survives a herdr
+  restart, a `/clear`, and a restart into a new pane (an agent found by one key is given its new ones).
+
 ## Search: any agent, on any machine
 
 `/` in the popup, or the `search` action straight from a key (`prefix+/` above), searches every agent on every
@@ -82,9 +86,10 @@ there (to another machine too), backspace edits, esc leaves the search (or close
 
 ![Searching for "api" in the popup](docs/search.png)
 
-## Several machines: setup
+## Several machines
 
-The sections below explain each part; this is the whole list. Your **desk** is a machine you sit at (its herdr window
+Install the plugin on every machine you connect to with `herdr machine`, since the popup runs on whichever machine the
+window is showing. The sections below explain each part; this is the whole list. Your **desk** is a machine you sit at (its herdr window
 connects to the others with `herdr machine`).
 
 1. **The plugin on every machine, the same version.** The shared queues change meaning between releases (0.28's sort
@@ -177,7 +182,7 @@ window is showing, which may have no way back to your screen. So:
    -F`, the same ssh herdr uses) and drives the window showing the requesting machine: `prefix+a` (Goto), `/`, the
    machine's label, Enter (which switches the window), then `herdr --machine M agent focus P`. About 0.6 s.
 
-Start the watcher with your desktop session, e.g. in xmonad's startup hook or i3/sway `exec`:
+Start the watcher with your desktop session (an autostart entry, i3/sway `exec`, your window manager's startup hook):
 
 ```sh
 python3 <the plugin's folder>/queues.py watch
@@ -218,15 +223,13 @@ uses the same Windows driver through `powershell.exe`.
 
 ### macOS
 
-Tested on Arch Linux and macOS 14 (Sonoma; an Intel VM, herdr 0.9.5 from herdr.dev's `install.sh`, the Command Line
-Tools' `python3` 3.9.6) on 2026-11-19: the tests; the plugin linked into a real herdr (sidebar labels, the spinner, the
-blocked mark, the refresh and focus hooks); the popup and search, in an attached client and on their own; and the
-pieces other machines run there over ssh (the request tail, the shared queues, the relay, socket calls). On
-2026-11-23, from a Linux desk (headless sway) over real ssh: the Mac learnt as `bens-iMac`, queue changes made on either
-side reaching the other, the desk's agents relayed to the Mac, and jumps both ways (desk to a Mac agent, and from the
-Mac's window to a desk agent). **Not on macOS:** the watcher's window switching and its notifications: it drives
-X11, Wayland and Windows windows, and macOS has none of its tools, so a Mac is a machine you reach, not the desk the
-watcher runs on. A Mac's hostname `name.local` counts as `name`, as in herdr-machine-icons. macOS's own `python3` is 3.9: it works; Goto keys are read only on 3.11+, which a Mac never needs.
+Tested on macOS 14 (Intel, herdr from herdr.dev's `install.sh`, the Command Line Tools' `python3` 3.9): the tests; the
+plugin in a real herdr (sidebar labels, the spinner, the blocked mark, the refresh and focus hooks); the popup and
+search; and the pieces other machines run there over ssh (the request tail, the shared queues, the relay, socket
+calls), with queue changes and jumps both ways between a Mac and a Linux desk. **Not on macOS:** the watcher's window
+switching and its notifications: it drives X11, Wayland and Windows windows, and macOS has none of its tools, so a Mac
+is a machine you reach, not the desk the watcher runs on. A Mac's hostname `name.local` counts as `name`, as in
+herdr-machine-icons. Python 3.9 works; Goto keys are read only on 3.11+, which a Mac never needs.
 
 ## One set of queues on every machine
 
@@ -502,13 +505,8 @@ CI (`.github/workflows/ci.yml`) runs the tests on Linux, macOS and Windows and l
 
 MIT licence.
 
-## More tools
-
-- [herdr-inandout](https://github.com/Benjmhart/herdr-inandout): back and forward through the herdr workspaces you visited, like a browser
-- [herdr-machine-icons](https://github.com/Benjmhart/herdr-machine-icons): one icon per pane for the machine it runs on
-- [agent-upgrade](https://github.com/Benjmhart/agent-upgrade): restarts your Claude Code agents onto a new version without losing work
-- [agent-refresh](https://github.com/Benjmhart/agent-refresh): an agent low on context saves its handoff, gets a fresh context, and carries on
-- [agent-decide](https://github.com/Benjmhart/agent-decide): every question your agents are waiting on, on every machine, answered from one screen
-- [agent-next](https://github.com/Benjmhart/agent-next): what every agent means to do next, on one screen: start a job, message it or ask it
-- [point-here](https://github.com/Benjmhart/point-here): Claude in Chrome points at what you must click, instead of describing it
-- [browser-steering](https://github.com/Benjmhart/browser-steering): your agent drives a browser faster, more accurately and on far fewer tokens
+Related: [herdr-inandout](https://github.com/Benjmhart/herdr-inandout),
+[herdr-machine-icons](https://github.com/Benjmhart/herdr-machine-icons),
+[agent-upgrade](https://github.com/Benjmhart/agent-upgrade), [agent-refresh](https://github.com/Benjmhart/agent-refresh),
+[agent-decide](https://github.com/Benjmhart/agent-decide), [agent-next](https://github.com/Benjmhart/agent-next),
+[point-here](https://github.com/Benjmhart/point-here), [browser-steering](https://github.com/Benjmhart/browser-steering).
