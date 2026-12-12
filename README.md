@@ -290,7 +290,8 @@ clickable headings below.
 
 **Clickable headings (experimental): `queues.py entries on`.** Each queue's heading becomes an entry of its own: an
 empty workspace whose pane is reported to herdr as an agent (kind `muse`: herdr drops a kind it doesn't know) and
-labelled with the heading. Clicking it collapses or opens the queue, and focus goes back to where you were. Needs `s`
+labelled with the heading. Clicking it collapses or opens the queue, and focus goes back to where you were. herdr reports a click
+and a key step the same way, so stepping onto a heading with herdr's keys toggles it too. Needs `s`
 on (queue or auto order) and `headings queue`; turn either off, or `entries off`, and the heading workspaces are
 closed.
 
