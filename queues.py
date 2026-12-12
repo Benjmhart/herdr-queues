@@ -765,10 +765,15 @@ INFO = SOURCE + "-info"
 MODELS = ("opus", "sonnet", "haiku", "fable")
 
 
+def claude_dir():
+    """Claude Code's config folder: $CLAUDE_CONFIG_DIR, else ~/.claude."""
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+
+
 def model_of(sid):
     """opus, sonnet, haiku, fable (or the raw id): the newest model in the Claude session's transcript."""
     import glob
-    for path in glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sid}.jsonl")):
+    for path in glob.glob(os.path.join(claude_dir(), "projects", "*", f"{sid}.jsonl")):
         with open(path, "rb") as fh:
             fh.seek(max(0, os.path.getsize(path) - 262144))
             found = re.findall(rb'"model":"([^"]+)"', fh.read())
@@ -801,19 +806,33 @@ def git_of(cwd):
     return "ahead" if ahead else "behind" if behind else "clean"
 
 
-def usage_of(sid):
-    """Context used, 0-100, from ~/.local/state/claude-ctx/<session> (remaining %, written by a Claude status line)."""
+def usage_of(sid, window=200000):
+    """Context used, 0-100, from ~/.local/state/claude-ctx/<session> (remaining %, written by a Claude status line),
+    else the last assistant message's input tokens in the transcript over `window` (the model's context size)."""
     try:
         with open(os.path.expanduser(f"~/.local/state/claude-ctx/{sid}")) as fh:
             return str(round(100 - float(fh.read().strip())))
     except (OSError, ValueError):
-        return None
+        pass
+    for path in glob.glob(os.path.join(claude_dir(), "projects", "*", f"{sid}.jsonl")):
+        with open(path, "rb") as fh:
+            fh.seek(max(0, os.path.getsize(path) - 262144))
+            lines = fh.read().splitlines()
+        for ln in reversed(lines):
+            try:
+                u = json.loads(ln)["message"]["usage"]
+                n = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if n:  # a synthetic message (an API error) counts nothing
+                return str(min(100, round(100 * n / window)))
+    return None
 
 
 def info(a, state):
     sid = sid_of(a)
     raw = {"model": model_of(sid) if sid else None, "gitstatus": git_of(a.get("foreground_cwd") or a.get("cwd")),
-           "usage": usage_of(sid) if sid else None}
+           "usage": usage_of(sid, state.get("context_window") or 200000) if sid else None}
     b = state.get("badges", {})
     out = {k: (v if k == "usage" else b.get(k, {}).get(v, v)) if v else None for k, v in raw.items()}
     stopped = a.get("agent_status") in ("done", "idle")
@@ -834,7 +853,7 @@ def asks(sid):
 
 def last_reply(sid):
     """The text of the session's last assistant reply, None if you spoke after it (or no transcript here)."""
-    for path in glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sid}.jsonl")):
+    for path in glob.glob(os.path.join(claude_dir(), "projects", "*", f"{sid}.jsonl")):
         with open(path, "rb") as fh:
             fh.seek(max(0, os.path.getsize(path) - 524288))
             lines = fh.read().splitlines()
@@ -941,7 +960,7 @@ def sid_of(a):
     return live_sid((a.get("agent_session") or {}).get("value"))
 
 
-def live_sid(sid, sessions="~/.claude/sessions"):
+def live_sid(sid, sessions=None):
     """The session the pane shows: herdr's id, or the background job Claude Code parked it into (its sessions file's
     parkedJobId; the pane then shows the fork, a new session id herdr doesn't report). Ben 2026-12-12: resume-maker at
     51% got no 🪫, as its context was read from the session it left at 08:40.
@@ -949,7 +968,7 @@ def live_sid(sid, sessions="~/.claude/sessions"):
     if not sid:
         return sid
     by = {}
-    for f in glob.glob(os.path.join(os.path.expanduser(sessions), "*.json")):
+    for f in glob.glob(os.path.join(os.path.expanduser(sessions) if sessions else os.path.join(claude_dir(), "sessions"), "*.json")):
         try:
             with open(f) as fh:
                 d = json.load(fh)
@@ -981,7 +1000,7 @@ def session_name(machine, pane):
             continue
         if not machine:
             try:
-                with open(os.path.expanduser(f"~/.claude/sessions/{p['pid']}.json")) as fh:
+                with open(os.path.join(claude_dir(), "sessions", f"{p['pid']}.json")) as fh:
                     n = json.load(fh).get("name")
                 if n:
                     return n
@@ -996,7 +1015,7 @@ def session_name(machine, pane):
 def submit_key():
     """Claude's submit key from ~/.claude/keybindings.json: Ben's Enter is a newline and alt+enter submits."""
     try:
-        kb = json.load(open(os.path.expanduser("~/.claude/keybindings.json"), encoding="utf-8"))
+        kb = json.load(open(os.path.join(claude_dir(), "keybindings.json"), encoding="utf-8"))
         chat = [b["bindings"] for b in kb["bindings"] if b.get("context") == "Chat"]
         return next(k for k in ("alt+enter", "shift+enter", "ctrl+enter") if any(c.get(k) == "chat:submit" for c in chat))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
@@ -1018,6 +1037,8 @@ def name_sync(ags, wait=600):
     """/rename each idle claude on this machine whose session name isn't its sidebar name. Only with an empty box and
     nobody's focus on it, so nothing can join your typing; tried once per pane in `wait` s. Names changed."""
     state, done = load(), []
+    if not state.get("names"):   # `queues.py names on`; off by default
+        return done
     wsn = {w["workspace_id"]: w.get("label") or w["workspace_id"]
            for w in json.loads(herdr(None, "workspace", "list"))["result"]["workspaces"]}
     for a in real(ags):
@@ -1185,7 +1206,7 @@ def transcript_age(sid, now=None):
     for _ in range(2):
         p = TRANSCRIPT.get(sid)
         if p is None:
-            p = TRANSCRIPT[sid] = next(iter(glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sid}.jsonl"))), "")
+            p = TRANSCRIPT[sid] = next(iter(glob.glob(os.path.join(claude_dir(), "projects", "*", f"{sid}.jsonl"))), "")
         try:
             return (now or time.time()) - os.path.getmtime(p) if p else None
         except OSError:
@@ -1195,7 +1216,7 @@ def transcript_age(sid, now=None):
 
 def suggest_park(state, a, age):
     """Stopped, not inactive, not asking you something, no draft or permission dialog, transcript older than N days."""
-    days, t = state.get("suggest_park", 3), a.get("tokens") or {}
+    days, t = state.get("suggest_park", 0), a.get("tokens") or {}
     return bool(days and age is not None and age > days * 86400 and a.get("agent_status") in ("idle", "done")
                 and not inactive(state, a) and not t.get("queues_asks") and not t.get("queues_draft")
                 and not t.get("queues_perm"))
@@ -1215,7 +1236,7 @@ ON = ("queues", "auto")  # the queue sidebar's modes (`s`): static queue order, 
 
 
 SETTINGS = ("color", "colorby", "headings", "collapse", "badge", "host", "mark", "spinner", "entries", "status", "context",
-            "park", "suggest-park", "suggest-park-sidebar")
+            "park", "suggest-park", "suggest-park-sidebar", "names", "context-window")
 
 
 def setting(state, cmd, args):
@@ -1270,7 +1291,11 @@ def setting(state, cmd, args):
     elif cmd == "park" and args[0] in ("on", "off"):  # i also parks (ends) a Claude session; off by default
         state["park"] = args[0] == "on"
     elif cmd == "suggest-park" and (args[0] == "off" or (args[0].isdigit() and int(args[0]) > 0)):
-        state["suggest_park"] = 0 if args[0] == "off" else int(args[0])  # days untouched; absent = 3
+        state["suggest_park"] = 0 if args[0] == "off" else int(args[0])  # days untouched; absent = off
+    elif cmd == "names" and args[0] in ("on", "off"):  # the watcher /renames idle Claude sessions; off by default
+        state["names"] = args[0] == "on"
+    elif cmd == "context-window" and args[0].isdigit() and int(args[0]) > 0:  # tokens, for $usage from the transcript
+        state["context_window"] = int(args[0])
     elif cmd == "suggest-park-sidebar" and args[0] in ("on", "off"):
         state["suggest_park_sidebar"] = args[0] == "on"
     elif cmd == "entries" and args[0] in ("on", "off"):
@@ -2454,7 +2479,8 @@ def perm_hook(state):
 
 # The hook commands. "off" runs after every tool call, so it starts python only when this pane has a mark; both return
 # at once (backgrounded) so Claude never waits on the sidebar.
-_QPY = 'q=$(ls -dt "${XDG_CONFIG_HOME:-$HOME/.config}"/herdr/plugins/github-installations/benjmhart.queues-*/*/checkout/queues.py 2>/dev/null | head -1); '
+_QPY = ('q=$(ls -dt "${XDG_CONFIG_HOME:-$HOME/.config}"/herdr/plugins/github-installations/benjmhart.queues-*/*/checkout/queues.py'
+        ' 2>/dev/null | head -1); [ -n "$q" ] || q=' + shlex.quote(os.path.abspath(__file__)) + '; ')
 HOOKS = {"on": _QPY + '[ -n "$HERDR_PANE_ID" ] && [ -n "$q" ] && (python3 "$q" perm-hook on >/dev/null 2>&1 &); true',
          "off": '[ -e "${XDG_RUNTIME_DIR:-/tmp}/herdr-queues-perm/${HERDR_PANE_ID:-none}" ] && { ' + _QPY
                 + '[ -n "$q" ] && (python3 "$q" perm-hook off >/dev/null 2>&1 &); }; true'}
@@ -2889,7 +2915,7 @@ def settings(scr, state, ms):
     while True:
         hosts = sorted({h for h, _ in ms.values()})
         rows = [("queue", q) for q in state["queues"]] + [("host", h) for h in hosts] + \
-               [("opt", k) for k in ("headings", "heading", "colorby", "mark", "spinner", "entries")]
+               [("opt", k) for k in ("headings", "heading", "colorby", "mark", "spinner", "entries", "names")]
 
         def show(r):
             k, v = r
@@ -2905,7 +2931,8 @@ def settings(scr, state, ms):
                 return f"heading text: {state.get('heading') or HEADING}"
             return f"{v}: " + {"headings": state.get("headings") or "off", "colorby": state.get("colorby") or "queue",
                                "mark": state.get("mark") or "herdr", "spinner": "on" if state.get("spinner") else "off",
-                               "entries": ("on" if state.get("entries") else "off") + " (experimental: clickable headings)"}[v]
+                               "entries": ("on" if state.get("entries") else "off") + " (experimental: clickable headings)",
+                               "names": ("on" if state.get("names") else "off") + " (Claude session names follow the sidebar)"}[v]
         i = choose(scr, "sidebar settings: Enter or click to change, Esc closes", [show(r) for r in rows])
         if i is None:
             return "settings saved; the sidebar follows" if changed else ""
@@ -2920,7 +2947,7 @@ def settings(scr, state, ms):
                 continue
         elif k == "opt":
             opts = {"headings": ["queue", "machine", "off"], "colorby": ["queue", "machine"], "mark": ["own", "herdr"],
-                    "spinner": ["on", "off"], "entries": ["on", "off"]}[v]
+                    "spinner": ["on", "off"], "entries": ["on", "off"], "names": ["on", "off"]}[v]
             j = choose(scr, v, opts)
             if j is None:
                 continue
@@ -3416,7 +3443,7 @@ def main(cmd):
             save(state)
         print(json.dumps({k: state.get(k) for k in ("icons", "colors", "hosts", "colorby", "headings", "collapsed",
                                                     "mark", "spinner", "entries", "badges", "park", "suggest_park",
-                                                    "suggest_park_sidebar")}, ensure_ascii=False))
+                                                    "suggest_park_sidebar", "names", "context_window")}, ensure_ascii=False))
     elif cmd == "spin":
         spin_loop()
     elif cmd == "focused":
@@ -3424,7 +3451,7 @@ def main(cmd):
     elif cmd == "perm-hook":  # run by Claude's hooks (queues.py hooks)
         perm_hook(sys.argv[2] if len(sys.argv) > 2 else "on")
     elif cmd == "hooks":  # queues.py hooks [remove]: Claude's PermissionRequest etc. hooks in ~/.claude/settings.json
-        path = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "settings.json")
+        path = os.path.join(claude_dir(), "settings.json")
         try:
             cur = json.load(open(path, encoding="utf-8"))
         except FileNotFoundError:

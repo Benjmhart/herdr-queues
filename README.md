@@ -64,8 +64,10 @@ runs on whichever machine the window is showing.
 For Claude Code agents, add the permission hooks (once per machine; `hooks remove` takes them out again):
 
 ```sh
-python3 "$(ls -dt ~/.config/herdr/plugins/github-installations/benjmhart.queues-*/*/checkout/queues.py | head -1)" hooks
+python3 <the plugin's folder>/queues.py hooks
 ```
+
+(`herdr plugin list` prints the folder; the `queues.py` commands in this README run from there.)
 
 They mark an agent 🔴 the moment Claude opens a permission dialog, which herdr itself reports as still working.
 Sessions read hooks when they start, so restart running ones. Without the hooks the plugin finds the dialog on screen,
@@ -157,12 +159,12 @@ marking a Claude agent inactive also parks it (`queues.py park PANE|here` does i
 own keybindings), the prompts are sent with alt+enter when Enter left them in the box. Only a machine running the
 watcher parks its agents.
 
-### Park suggestions (`suggest-park N|off`)
+### Park suggestions (`suggest-park N|off`, off by default)
 
 A stopped agent that is active, asks you nothing, has no draft and no permission dialog, and whose transcript hasn't
-changed for N days (default 3) gets the token `queues_park` on its machine (the watcher, once a minute): the popup
+changed for N days gets the token `queues_park` on its machine (the watcher, once a minute): the popup
 shows "· 💤 park?". Nothing happens until you press `i`. `suggest-park-sidebar on` (off by default) shows 💤 in the
-sidebar label too; `status park GLYPH` picks another mark.
+sidebar label too; `status park GLYPH` picks another mark. Turn it on with `queues.py suggest-park 3` (days).
 
 ## Jumping to another machine: run the watcher where you sit
 
@@ -178,7 +180,7 @@ window is showing, which may have no way back to your screen. So:
 Start the watcher with your desktop session, e.g. in xmonad's startup hook or i3/sway `exec`:
 
 ```sh
-python3 "$(ls -dt ~/.config/herdr/plugins/github-installations/benjmhart.queues-*/*/checkout/queues.py | head -1)" watch
+python3 <the plugin's folder>/queues.py watch
 ```
 
 It drives the window with what your desktop offers (found even when the watcher lacks the session's environment):
@@ -283,6 +285,8 @@ same from a shell:
     python3 queues.py mark own                  # status marks drawn by the plugin: indented groups, spinner
     python3 queues.py spinner on                # working agents spin (needs mark own)
     python3 queues.py entries on                # experimental: clickable headings, entries of their own
+    python3 queues.py names on                  # Claude session names follow the sidebar (below; off by default)
+    python3 queues.py context-window 1000000    # tokens in the model's context, for $usage without a status line
 
 A collapsed queue keeps one row: its most urgent agent (blocked, then finished), under `▸ name +N`. herdr's sidebar
 doesn't pass clicks to plugins, so a heading can't be clicked open or shut: use `c` or the settings, or try
@@ -348,7 +352,23 @@ Written on each agent's machine as it changes, for rows or the label template:
 |---|---|
 | `$model` | `opus`, `sonnet`, `haiku`, `fable` (else the model id), from the Claude session's transcript |
 | `$gitstatus` | `clean`, `dirty`, `ahead`, `behind`, `diverged`, `conflict` (the pane's folder; nothing outside a repo) |
-| `$usage` | **Claude Code only**: context used, a bare number 0-100 (so herdr's `gt`/`lt` rules can colour it; `{usage_pct}` in the label adds `%`), from `~/.local/state/claude-ctx/<session>` (remaining %, written by a Claude status line) |
+| `$usage` | **Claude Code only**: context used, a bare number 0-100 (so herdr's `gt`/`lt` rules can colour it; `{usage_pct}` in the label adds `%`); see below |
+
+`$usage` comes from `~/.local/state/claude-ctx/<session>` (the remaining %) when a Claude Code status line writes it,
+else from the session's transcript: the last reply's input tokens over a 200 000-token window. For a 1M-context model
+set `queues.py context-window 1000000`. The status line is exact and follows a `/compact` at once; a minimal one
+(needs `jq`), saved as `~/.claude/statusline.sh`:
+
+```sh
+d=$(cat)
+s=$(printf '%s' "$d" | jq -r .session_id)
+r=$(printf '%s' "$d" | jq -r '.context_window.remaining_percentage // empty')
+[ -n "$r" ] && mkdir -p ~/.local/state/claude-ctx && printf '%s' "$r" > ~/.local/state/claude-ctx/"$s"
+echo "${r:+$r% context left}"
+```
+
+and in `~/.claude/settings.json`: `"statusLine": {"type": "command", "command": "sh ~/.claude/statusline.sh"}`.
+`CLAUDE_CONFIG_DIR` is honoured wherever this README says `~/.claude`.
 
     python3 queues.py badge gitstatus dirty ±   # an emoji or symbol instead of the word (no third argument clears)
     python3 queues.py badge model opus 🟣
@@ -382,8 +402,7 @@ its popup line; the search finds the ones you set (`/revisit`, `/pin`). Each fol
   focus that agent.
 - **📌 pin**: `V`, or `queues.py pin PANE|here on|off`. It stays until you clear it.
 - **🪫 low context**: `queues.py context 60` flags an agent with less than 60 % of its context left ("🪫 35% context
-  left" in the popup); `context off` (the default) removes it. The figure is `$usage` (see Info tokens), so it needs
-  the Claude status line that records it; agents without one are never flagged.
+  left" in the popup); `context off` (the default) removes it. The figure is `$usage` (see Info tokens).
 
 Every glyph is yours, like the status marks: `queues.py status revisit|pin|lowctx GLYPH|default`.
 
@@ -404,9 +423,10 @@ A script or an agent files one into a queue the same way (a new queue is made; `
 A lane follows the agent as its queue does (by its session and terminal, synced to every machine). Put `{lane}` in your
 label template to place it yourself; a template without it gets it just before `{workspace}`.
 
-Claude Code's session name follows: the watcher renames each idle Claude session on its machine to
-`[lane] workspace icon` (its `/rename`, typed only while the box is empty and the pane isn't focused), so Remote Control
-and other sessions' `ListAgents` tell the lanes apart too. A launcher can name a new session the same way:
+**Opt-in: `queues.py names on`** (off by default; also in `,` settings) makes Claude Code's session name follow: the
+watcher renames each idle Claude session on its machine to `[lane] workspace icon` by typing `/rename ...` into it (only
+while the box is empty and the pane isn't focused), so Remote Control and other sessions' `ListAgents` tell the lanes
+apart too. A launcher can name a new session the same way, with or without it:
 
     claude --name "$(python3 queues.py name here)"
 

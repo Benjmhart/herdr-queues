@@ -402,12 +402,14 @@ assert q.resume_command({"sid": "S1"}) == "claude --resume S1"
 # the suggestion: stopped, active, nothing asked, typed or pending, older than N days
 _d = 86400
 _a = {"agent_status": "idle", "tokens": {}, "agent_session": {"value": "S1"}, "host": "h", "pane_id": "p"}
-assert q.suggest_park({}, _a, 4 * _d) and not q.suggest_park({}, _a, 2 * _d) and not q.suggest_park({}, _a, None)
+_on = {"suggest_park": 3}
+assert not q.suggest_park({}, _a, 99 * _d)  # off unless turned on
+assert q.suggest_park(_on, _a, 4 * _d) and not q.suggest_park(_on, _a, 2 * _d) and not q.suggest_park(_on, _a, None)
 assert not q.suggest_park({"suggest_park": 0}, _a, 99 * _d) and q.suggest_park({"suggest_park": 1}, _a, 2 * _d)
-assert q.suggest_park({}, dict(_a, agent_status="done"), 4 * _d) and not q.suggest_park({}, dict(_a, agent_status="working"), 4 * _d)
+assert q.suggest_park(_on, dict(_a, agent_status="done"), 4 * _d) and not q.suggest_park(_on, dict(_a, agent_status="working"), 4 * _d)
 for _t in ("queues_asks", "queues_draft", "queues_perm"):
-    assert not q.suggest_park({}, dict(_a, tokens={_t: "1"}), 4 * _d), _t
-_i = {}; q.set_inactive(_i, _a, True); assert not q.suggest_park(_i, _a, 4 * _d)
+    assert not q.suggest_park(_on, dict(_a, tokens={_t: "1"}), 4 * _d), _t
+_i = dict(_on); q.set_inactive(_i, _a, True); assert not q.suggest_park(_i, _a, 4 * _d)
 # its mark: in the popup's flags always, in the sidebar label only with suggest-park-sidebar on
 _b = A("p9", "z", "idle"); _b["tokens"]["queues_park"] = "1"
 assert ("park", "💤", "park?") in q.flags_of({}, _b)
@@ -445,9 +447,10 @@ finally:
 _a = {"pane_id": "w1:p1", "terminal_id": "T9", "tokens": {"machine_icon": "🐺"}}
 assert q.sidebar_name({}, _a, "game-dev") == "game-dev 🐺"
 _s = {}; q.set_lane(_s, _a, "GT"); assert q.sidebar_name(_s, _a, "game-dev") == "[GT] game-dev 🐺"
-_h, _home = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}, tempfile.mkdtemp()
+_h, _home = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR")}, tempfile.mkdtemp()
 try:
     os.environ["HOME"] = os.environ["USERPROFILE"] = _home   # Windows' expanduser reads USERPROFILE
+    os.environ.pop("CLAUDE_CONFIG_DIR", None)
     assert q.submit_key() == "enter"   # no keybindings.json: Claude's default
     os.makedirs(os.path.join(_home, ".claude", "projects", "p"))
     open(os.path.join(_home, ".claude", "keybindings.json"), "w").write(
@@ -459,6 +462,14 @@ try:
     assert q.asks("S7"), "a /rename after a question keeps the question"
     open(_t, "a").write('{"type": "user", "message": {"content": "the first"}}\n')
     assert not q.asks("S7"), "you answered"
+    # $usage without a status line: the last assistant message's input tokens over the context window
+    assert q.usage_of("S7") is None
+    open(_t, "a").write('{"type": "assistant", "message": {"usage": {"input_tokens": 10, "cache_creation_input_tokens": 990, '
+                        '"cache_read_input_tokens": 49000, "output_tokens": 5}}}\n'
+                        '{"type": "assistant", "message": {"model": "<synthetic>", "usage": {"input_tokens": 0}}}\n')
+    assert q.usage_of("S7") == "25" and q.usage_of("S7", 1000000) == "5" and q.usage_of("S7", 1000) == "100"
+    os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(_home, "elsewhere")
+    assert q.claude_dir() == os.path.join(_home, "elsewhere") and q.usage_of("S7") is None and q.submit_key() == "enter"
 finally:
     for _k, _v in _h.items():
         os.environ.pop(_k, None) if _v is None else os.environ.__setitem__(_k, _v)
@@ -522,3 +533,12 @@ for _n, _d in {"1": {"sessionId": "old", "parkedJobId": "j1"}, "2": {"sessionId"
 assert q.live_sid("old", _sd) == "new" and q.live_sid("new", _sd) == "new" and q.live_sid("other", _sd) == "other"
 assert q.live_sid("loop", _sd) in ("x", "y") and q.live_sid(None, _sd) is None  # a cycle ends
 print("live sid ok")
+# opt-in settings: session renaming off unless `names on` (name_sync then never asks herdr); the context window
+_s = {}
+assert q.setting(_s, "names", ["on"]) is None and _s["names"] and q.setting(_s, "context-window", ["1000000"]) is None
+assert _s["context_window"] == 1000000 and q.setting(_s, "context-window", ["0"])
+_old = q.load, q.herdr
+q.load, q.herdr = dict, None   # herdr unset: a call would raise
+assert q.name_sync([]) == []
+q.load, q.herdr = _old
+print("opt-in ok")
