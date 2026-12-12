@@ -108,7 +108,7 @@ connects to the others with `herdr machine`).
 5. **The keybinding on each machine's herdr** (the popup runs where the window is).
 6. **The spinner's speed per machine.** Each frame is a sidebar update per working agent that the herdr server
    redraws, so the spinner is most of what this plugin costs herdr. At 4 frames a second it took ~6 % of a core on an
-   i3-3227U, and 10-17 % of one on a 16-core desktop with about six agents working (3-6 % with the spinner paused),
+   old laptop CPU, and 10-17 % of one on a 16-core desktop with about six agents working (3-6 % with the spinner paused),
    so the default is 1 frame a second (since 0.42.0; it was 4). Set it per machine, from any machine (the setting
    travels with the queues): `queues.py host netbook spin 2` (frames a second, up to 10), `spin off` (the mark stays
    still: no cost), `spin default`; or in the popup's settings, the machine's row.
@@ -258,8 +258,8 @@ rows = [["state_icon", "$queues_queue", "workspace", "machine", "tab"]]
 
 herdr has no templates of its own: a row is a list of tokens it joins with ` · ` (none after `state_icon`), and
 `"$a$b"` is refused. For the icons and the name with no divider, use `$queues_label`: the queue's
-icon, the machine's icon ([herdr-machine-icons](https://github.com/Benjmhart/herdr-machine-icons)' `$machine_icon`, when
-installed) and the workspace name in one token, `🔥🐭 billing-api`. The watcher refreshes it every minute, so a
+icon, the machine's icon ([herdr-machine-icons](https://github.com/Benjmhart/herdr-machine-icons)' `$machine_icon`, an optional
+plugin, when installed) and the workspace name in one token, `🔥🐭 billing-api`. The watcher refreshes it every minute, so a
 renamed workspace shows within one.
 
 ```toml
@@ -487,7 +487,7 @@ its own notification. A dimmed suggested prompt isn't counted.
 - The Goto guard reads the pane, not herdr's own dialogs: if another herdr dialog is open (the first-run setup on a fresh
   config), the keys go there and Return is still pressed.
 - The summary scrapes the visible screen and is tuned on Claude Code; other agents show their last line.
-- Windows is tested in a Windows 11 VM (2026-11-17): the popup, the watcher, a jump on that machine, the whole switch
+- Windows is tested in a Windows 11 VM: the popup, the watcher, a jump on that machine, the whole switch
   to another machine (Goto keys, search, Return; the other machine a WSL Arch) and the notification balloon. Prefix and
   key go as separate SendKeys, or herdr misses the prefix. From inside WSL (herdr in WSL, in Windows Terminal): the desktop, lock and
   window checks, the balloon, and the whole switch to another machine (a second WSL distro), through `powershell.exe`.

@@ -97,23 +97,23 @@ assert not q.asks_text('Done.\n\nThe next HN "Who is hiring?" check runs Dec 7.'
 assert q.asks_text('Done.\n\nShall I run "make"?')
 assert q.asks_text("Done.\n\nShall I push it?") and not q.asks_text("Is it? Yes.\n\nAll pushed.")
 assert q.BG.search("-- INSERT -- ⏵⏵ auto mode on · 1 shell · ← 2 agents") and not q.BG.search("· ← 2 agents")
-assert q.BG.search("-- INSERT -- ⏵⏵ auto mode on · 1 monitor · ← 1 agent")  # trstn-meta 2026-12-03
+assert q.BG.search("-- INSERT -- ⏵⏵ auto mode on · 1 monitor · ← 1 agent")
 st4 = {}
 assert q.setting(st4, "status", ["bogus", "x"]) and not q.setting(st4, "status", ["done", "✓"]) and q.marks(st4)["done"] == "✓"
 assert not q.setting(st4, "status", ["spin", "a", "b"]) and q.spin_frames(st4) == ["a", "b"]
 assert not q.setting(st4, "status", ["working", "color", "none"]) and q.mark_colour(st4, "working") is None
 assert not q.setting(st4, "status", ["done", "default"]) and q.marks(st4)["done"] == "✔"
 print("ok")
-# a request without a question mark is still an ask (confluence-consist 2026-11-16); a report is not
+# a request without a question mark is still an ask; a report is not
 assert q.asks_text("Done.\n\nReply with pass or fail for each check.") and q.asks_text("Steps.\n\nThen run `$OPS/x.sh` and tell me what it prints.")
 assert q.asks_text("All set.\n\nPlease run:\n\n    $OPS/a.sh") and q.asks_text("Fix ready.\n\nRun:\n\n```\n$OPS/a.sh\n```")
-# an offer for later is no question (Ben 2026-12-10); a question that opens with "if" still is
+# an offer for later is no question; a question that opens with "if" still is
 assert not q.asks_text("Fixed.\n\nIf a pointer still covers something on a real page, send me the URL and which field it was.")
 assert not q.asks_text("Done.\n\nWhen the Stripe link arrives at your inbox, let me know and I'll fill in the form. Once it's in, tell me.")
 assert q.asks_text("Done.\n\nIf you want, I can push it. Should I?") and q.asks_text("Ok.\n\nWhen it's saved, run `x`. Tell me which one you picked.")
 assert q.asks_text("Steps.\n\nThen run `$OPS/x.sh` and tell me what it prints.")
 assert not q.asks_text("Pushed `abc123`.\n\nThe tests pass and the run finished.") and not q.asks_text("Ran the suite; it passed.")
-# auto order (Ben 2026-11-16): blocked, unseen done, working, idle; a seen done is idle
+# auto order: blocked, unseen done, working, idle; a seen done is idle
 assert q.NEED["blocked"] < q.NEED["done"] < q.NEED["working"] < q.NEED["idle"] == q.NEED["done_seen"] == q.NEED["asks_seen"]
 print("ok")
 
@@ -144,7 +144,7 @@ else:
         assert q.goto_keys() is None
 print("ok")
 
-# 0.31.0: membership survives a restart into a new pane followed by /clear (netbook, 2026-11-16: lost to unsorted)
+# 0.31.0: membership survives a restart into a new pane followed by /clear (it was lost to unsorted)
 S = lambda sid, t, cwd: {"pane_id": "w1:p1", "host": "netbook", "agent_session": {"value": sid} if sid else None,
                          "terminal_id": t, "cwd": cwd}
 sm = {"queues": ["priority", "work"], "members": {"netbook/t:term_old": "priority"}}  # filed before 0.31: terminal only
@@ -194,14 +194,14 @@ _j.dump({"at": _tm.time() - 600, "agents": [{"host": "laptop", "pane_id": "p9"}]
 assert q.others() == []  # stale: the watcher stopped
 print("ok")
 
-# Windows / WSL (fleet 37): SendKeys text for the jump's keys
+# Windows / WSL: SendKeys text for the jump's keys
 assert q.sendkeys(names=["ctrl+b", "a", "slash"]) == "^ba/" and q.sendkeys(names=["Return"]) == "{ENTER}"
 assert q.sendkeys("a+b (x)~") == "a{+}b {(}x{)}{~}"
 
-# Windows titles herdr's window with the upper-case computer name (fleet 37, 2026-11-17)
+# Windows titles herdr's window with the upper-case computer name
 _w, q.windows = q.windows, lambda d=None: [("1", "WINVM: System32", True), ("2", "herdr: devbox: x", False), ("3", "Notes", False),
-                                         ("4", "bens-iMac.local: x", False)]
-assert q.herdr_windows({"winvm", "devbox", "bens-iMac"}) == [("1", "winvm"), ("2", "devbox"), ("4", "bens-iMac")]
+                                         ("4", "desk-mac.local: x", False)]
+assert q.herdr_windows({"winvm", "devbox", "desk-mac"}) == [("1", "winvm"), ("2", "devbox"), ("4", "desk-mac")]
 q.windows = _w
 st = {}                                                                   # per-host spinner speed
 assert q.setting(st, "host", [q.HOST, "spin", "1"]) is None and q.spin_rate(st) == 1.0
@@ -365,15 +365,15 @@ if not q.WIN:
     assert "XDG_CONFIG_HOME" in q.HOOKS["on"]
 _gh = q.socket.gethostname
 try:
-    q.socket.gethostname = lambda: "bens-iMac.local"
+    q.socket.gethostname = lambda: "desk-mac.local"
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-    assert m.HOST == "bens-iMac"
+    assert m.HOST == "desk-mac"
 finally:
     q.socket.gethostname = _gh
 assert q.HOST == q.socket.gethostname().split(".")[0]
 # 0.48.3: lanes, marks, flags and J/K order follow a session-id change, so a later reboot (new terminal) keeps them
-_old = {"pane_id": "w5:p6", "host": "beast-arch", "terminal_id": "T1", "agent_session": {"value": "S1"}, "cwd": "/m"}
-_st = {"queues": ["work"], "members": {}, "lanes": {}, "rank": {"work": ["x", "s:S1", "beast-arch/t:T1", "y"]}}
+_old = {"pane_id": "w5:p6", "host": "desk", "terminal_id": "T1", "agent_session": {"value": "S1"}, "cwd": "/m"}
+_st = {"queues": ["work"], "members": {}, "lanes": {}, "rank": {"work": ["x", "s:S1", "desk/t:T1", "y"]}}
 q.set_lane(_st, _old, "chores"); q.set_inactive(_st, _old, True); q.set_flag(_st, _old, "pin", True)
 _resumed = dict(_old, agent_session={"value": "S2"})                     # same terminal, new session
 assert q.learn(_st, [_resumed]) and not q.learn(_st, [_resumed])          # learned once, then nothing new
@@ -382,7 +382,7 @@ assert q.lane(_st, _rebooted) == "chores" and q.inactive(_st, _rebooted) and q.f
 _o = _st["rank"]["work"]; _p = q.position(_st, "work", _rebooted)
 assert _o.index("x") < _p < _o.index("y"), _o                              # still between its neighbours
 print("ok")
-# 0.49: parking (fleet task 51). The settings: park off by default, suggest-park 3 days, sidebar mark off
+# 0.49: parking. The settings: park off by default, suggest-park off, sidebar mark off
 _s = {"queues": ["work"], "members": {}}
 assert not _s.get("park") and q.setting(_s, "park", ["maybe"]) and q.setting(_s, "park", ["on"]) is None and _s["park"]
 assert q.setting(_s, "suggest-park", ["0"]) and q.setting(_s, "suggest-park", ["x"])  # refused
@@ -396,8 +396,8 @@ assert q.park_ready("Committed abc123.\n\nPARK-READY") and q.park_ready("Done.\n
 assert not q.park_ready("I'll say PARK-READY when done.") and not q.park_ready("PARK-READY\n\nOne more thing.")
 assert not q.park_ready(None) and not q.park_ready("PARK-READY now")
 # the resume command: cd to its folder, the session, its name quoted
-_r = {"sid": "S1", "cwd": "/p/my repo", "name": "castiron 🐺"}
-assert q.resume_command(_r) == "cd '/p/my repo' && claude --resume S1 --name 'castiron 🐺'"
+_r = {"sid": "S1", "cwd": "/p/my repo", "name": "laptop 🐺"}
+assert q.resume_command(_r) == "cd '/p/my repo' && claude --resume S1 --name 'laptop 🐺'"
 assert q.resume_command({"sid": "S1"}) == "claude --resume S1"
 # the suggestion: stopped, active, nothing asked, typed or pending, older than N days
 _d = 86400
@@ -433,17 +433,17 @@ _st["parked"]["s:S1"]["phase"] = "asked"; assert q.park_note(_st, _live) == "  �
 _st["parked"]["s:S1"]["host"] = q.HOST
 assert q.park_pass(_st, {q.HOST: ("", [])}, now=5) and _st["parked"]["s:S1"]["phase"] == "parked"
 _st["parked"]["s:S1"].update(phase="asked", host="elsewhere"); assert not q.park_pass(_st, {q.HOST: ("", [])})  # not reached
-assert q.park_pass(_st, {"elsewhere": ("carbon", [])}) and _st["parked"]["s:S1"]["phase"] == "parked"  # reached over ssh
+assert q.park_pass(_st, {"elsewhere": ("laptop", [])}) and _st["parked"]["s:S1"]["phase"] == "parked"  # reached over ssh
 # another machine's agent: ready read from its screen, the reply after the ask, not the ask's own words
 _rd = q.herdr
 try:
     q.herdr = lambda m, *a, **k: "> [herdr-queues] You are being parked ... one line exactly: PARK-READY. If work ...\n⏺ Saved, all stopped.\n\n  PARK-READY\n"
-    assert q.screen_ready("carbon", "w1:p1")
+    assert q.screen_ready("laptop", "w1:p1")
     q.herdr = lambda m, *a, **k: "> [herdr-queues] You are being parked ... one line exactly: PARK-READY. If work ...\n⏺ Working on it\n"
-    assert not q.screen_ready("carbon", "w1:p1")
+    assert not q.screen_ready("laptop", "w1:p1")
 finally:
     q.herdr = _rd
-# session names follow the sidebar (Ben 2026-12-08): "[lane] workspace icon"; a /rename's isMeta note is not you
+# session names follow the sidebar: "[lane] workspace icon"; a /rename's isMeta note is not you
 _a = {"pane_id": "w1:p1", "terminal_id": "T9", "tokens": {"machine_icon": "🐺"}}
 assert q.sidebar_name({}, _a, "game-dev") == "game-dev 🐺"
 _s = {}; q.set_lane(_s, _a, "GT"); assert q.sidebar_name(_s, _a, "game-dev") == "[GT] game-dev 🐺"
@@ -475,7 +475,7 @@ finally:
         os.environ.pop(_k, None) if _v is None else os.environ.__setitem__(_k, _v)
 print("ok")
 
-# another plugin's variables are not ours (2026-12-10: agent-upgrade's `herdr-queues revisit` read its empty folder)
+# another plugin's variables are not ours (agent-upgrade's `herdr-queues revisit` read its empty folder)
 def _dirs(pid):
     env = dict(os.environ, HERDR_PLUGIN_ID=pid, HERDR_PLUGIN_STATE_DIR="/nowhere")
     code = "import importlib.util as u,sys;s=u.spec_from_file_location('q',sys.argv[1]);m=u.module_from_spec(s);" \
@@ -487,7 +487,7 @@ assert _o[0].replace("\\", "/").endswith("herdr/plugins/benjmhart.queues") and _
 assert _dirs("benjmhart.queues") == ["/nowhere", "False"]
 print("plugin env ok")
 
-# a killed herdr --machine call's socket goes; a live process's stays (2026-12-10: 1259 left in TMPDIR)
+# a killed herdr --machine call's socket goes; a live process's stays (over a thousand were left in TMPDIR)
 if not q.WIN:
   _td = tempfile.mkdtemp(); _old = q.tempfile.tempdir; q.tempfile.tempdir = _td
   _dead = subprocess.Popen([sys.executable, "-c", ""]); _dead.wait()
@@ -501,7 +501,7 @@ if not q.WIN:
   q.tempfile.tempdir = _old
   print("api socks ok")
 
-# a heading toggles on a click only: focus that lands on it because your workspace closed is no click (Ben 2026-12-11)
+# a heading toggles on a click only: focus that lands on it because your workspace closed is no click
 def _focus(back, open_ws):
     calls, s = [], {"queues": ["work"], "members": {}, "collapsed": []}
     d = tempfile.mkdtemp(); q.STATE_DIR = d; open(os.path.join(d, "last_focus"), "w").write(back)
@@ -514,7 +514,7 @@ def _focus(back, open_ws):
     return s["collapsed"], calls
 assert _focus("w1", ["w1"]) == (["work"], ["pane.list", "workspace.focus"])  # clicked: toggled, focus handed back
 assert _focus("w1", ["w2"]) == ([], ["pane.list"])  # w1 closed, herdr moved focus here: left alone
-# refresh_once hides from the state as it is when it writes: a click while it read the agents was undone (Ben 2026-12-12)
+# refresh_once hides from the state as it is when it writes: a click while it read the agents was undone
 _reads, _sent = iter([{"queues": ["work"], "members": {}, "sort": "queues", "headings": "queue", "entries": True},
                       {"queues": ["work"], "members": {}, "sort": "queues", "headings": "queue", "entries": True, "collapsed": [q.UNSORTED]}]), []
 _old = q.herdr, q.load, q.call, q.entries_sync, q.learn, q.STATE
@@ -524,7 +524,7 @@ q.call = lambda m, reqs: _sent.extend(reqs)
 q.refresh_once(fresh_info=False)
 q.herdr, q.load, q.call, q.entries_sync, q.learn, q.STATE = _old
 assert any(r[0] == "pane.report_metadata" and r[1]["tokens"].get("queues_inactive") == "1" for r in _sent), _sent
-# a Claude session parked into a background job: the pane shows the job's session (Ben 2026-12-12, resume-maker's 🪫)
+# a Claude session parked into a background job: the pane shows the job's session (its 🪫 was read from the old one)
 _sd = tempfile.mkdtemp()
 for _n, _d in {"1": {"sessionId": "old", "parkedJobId": "j1"}, "2": {"sessionId": "new", "jobId": "j1"},
                "3": {"sessionId": "loop", "parkedJobId": "j2"}, "4": {"sessionId": "x", "jobId": "j2", "parkedJobId": "j3"},

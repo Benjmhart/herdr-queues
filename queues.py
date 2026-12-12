@@ -18,14 +18,16 @@ each with one line of what it needs. Enter jumps to the agent, switching the her
   queues.py context N|off    flag (🪫) an agent with less than N % of its context left; off by default
   queues.py park on|off      i also parks a Claude session: asked to wind down, it exits, Enter/i resumes it; off by default
   queues.py park PANE|here   park that agent now (for scripts), whatever the setting
-  queues.py suggest-park N|off   "park?" on a stopped agent untouched for N days (default 3)
+  queues.py suggest-park N|off   "park?" on a stopped agent untouched for N days; off by default
   queues.py suggest-park-sidebar on|off   that suggestion as a sidebar mark too (💤; status park GLYPH); off by default
   queues.py revisit|pin PANE|here on|off   🔖 come back to it (cleared when you focus it; v) · 📌 stays (V)
   queues.py rows         herdr's [ui.sidebar.agents] for the mark style (colours are settings: it never changes)
   queues.py spin         the spinner (herdr starts it with the server)
   queues.py entries on|off   experimental: each queue heading an entry of its own; clicking it collapses the queue
   queues.py lane PANE NAME|none   tag one agent (PANE "here": this pane), shown before its workspace
-  queues.py name PANE|here        the Claude session name for it, "[lane] workspace icon" (kept in step)
+  queues.py name PANE|here        the Claude session name for it, "[lane] workspace icon"
+  queues.py names on|off     the watcher /renames idle Claude sessions to that name; off by default
+  queues.py context-window N   tokens in the model's context, for $usage read from the transcript (default 200000)
   queues.py label [F]    the sidebar's $queues_label template, e.g. "{queue}{machine} {workspace} {folder}" (any pane
                          token by name); "default" resets
 
@@ -55,7 +57,7 @@ PLUGIN = "benjmhart.queues"
 STATE_ROOT = (os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")) if os.name != "nt" else \
     os.environ["LOCALAPPDATA"]  # where herdr puts plugin state on Windows (HERDR_PLUGIN_STATE_DIR, herdr 0.9.5)
 # herdr's plugin variables count only when they are ours: another plugin's process running herdr-queues (agent-upgrade's
-# `herdr-queues revisit`, 2026-12-10) passes its own, and the default state read from its folder showed every agent
+# `herdr-queues revisit`) passes its own, and the default state read from its folder showed every agent
 # unsorted until the watcher redrew the sidebar.
 OURS = os.environ.get("HERDR_PLUGIN_ID") == PLUGIN
 STATE_DIR = (os.environ.get("HERDR_PLUGIN_STATE_DIR") if OURS else None) or os.path.join(STATE_ROOT, "herdr/plugins", PLUGIN)
@@ -74,7 +76,7 @@ try:  # a regex, not tomllib: macOS's own python3 is 3.9, and tomllib is 3.11+
 except (OSError, AttributeError):
     VERSION = "?"
 HOSTS = os.path.join(STATE_DIR, "hosts.json")  # {ssh target: that machine's hostname}, learned by the watcher
-RELAY = os.path.join(STATE_DIR, "relay")  # <host>.json: agents of a machine this one can't reach (micro), sent by it
+RELAY = os.path.join(STATE_DIR, "relay")  # <host>.json: agents of a machine this one can't reach, sent by it
 ICON = {"working": "●", "blocked": "!", "done": "✓", "idle": "○", "parked": "z"}
 WAITING = ("blocked", "done")
 UNSORTED = "unsorted"
@@ -84,8 +86,9 @@ PANE = re.compile(r"^[\w:.-]{1,64}$")
 # --- herdr: this server plus every machine in `herdr machine list` ---------------------------------------------------
 
 # herdr --machine opens $TMPDIR/herdr-api-ssh-<pid>-<machine>.sock and herdr-ssh-<pid>-<n>/ (an ssh config) and
-# removes them only on a normal exit: each call killed by a timeout (a sleeping laptop) left them, 1259 sockets and 2409
-# dirs on beast-arch by 2026-12-10, and tmpfiles-clean failed on them (herdrdev/herdr#6291).
+# removes them only on a normal exit: each call killed by a timeout (a sleeping laptop) left them, over a thousand
+# sockets and
+# dirs on one machine, and tmpfiles-clean failed on them (herdrdev/herdr#6291).
 def unlink_ssh_leftovers(pid="*"):
     """The killed call's socket and ssh dir, or (pid "*") every one whose process is gone."""
     if WIN:   # named pipes there; and os.kill(pid, 0) would send Ctrl-C
@@ -124,7 +127,7 @@ def machines(learn=False):
     """{label: (hostname, ssh target)} of the enabled machines; "" is this server (no ssh target). The hostname is what
     that machine's own HOST is, so membership keys and jump requests agree whichever machine wrote them: asked once
     over ssh (`uname -n`, by the watcher: learn=True) and cached in HOSTS. Until then it is guessed from the target
-    ("user@beast-arch.lan" -> "beast-arch"), wrong for an alias or an IP (micro's review, 2026-11-16).
+    ("user@devbox.lan" -> "devbox"), wrong for an alias or an IP.
     ponytail: cached for good; delete hosts.json after renaming a machine."""
     out, targets = {"": (HOST, None)}, {}
     try:
@@ -237,8 +240,8 @@ class Live:
 
 
 def relayed(ms):
-    """Agents of machines this server can't reach that sent their list here (fresh in the last minute): micro is
-    outbound-only, so only its own watcher can tell the others what runs there (Ben 2026-11-15)."""
+    """Agents of machines this server can't reach that sent their list here (fresh in the last minute): for an
+    outbound-only machine, only its own watcher can tell the others what runs there."""
     known, out = {h for h, _ in ms.values()}, []
     try:
         names = os.listdir(RELAY)
@@ -305,7 +308,7 @@ def summary(text):
 def load():
     for path in (STATE, OLD_STATE):
         for _ in range(10):  # an unreadable copy is retried, never taken for "no state": the default has no headings,
-            try:             # so one bad read closed every heading entry (beast-arch 2026-11-22 09:36)
+            try:             # so one bad read closed every heading entry
                 with open(path) as f:
                     s = json.load(f)
                 if "streams" in s:  # herdr-streams' file
@@ -320,8 +323,8 @@ def load():
     return {"queues": ["personal", "work"], "members": {}}
 
 
-# Every copy carries the time it was saved, and no copy is replaced by an older one (Ben 2026-11-15: J/K order lost).
-# Without it the last writer won: a watcher starting pushes its own copy to every machine, and the four fpush restarted
+# Every copy carries the time it was saved, and no copy is replaced by an older one (J/K order was lost).
+# Without it the last writer won: a watcher starting pushes its own copy to every machine, and watchers restarted
 # together went out in a race; a popup left open saved what it read when it opened.
 KEEP_NEWEST = r'''
 import json, os, sys
@@ -371,7 +374,7 @@ def keys(agent):
 
 def folder(agent):
     """Queue membership only, tried last: host + folder outlives a restart into a new pane followed by /clear, which
-    changes both keys (micro, 2026-11-16: lost to unsorted). Not identity: two agents can share a folder (quiet, inactive
+    changes both keys (it was lost to unsorted). Not identity: two agents can share a folder (quiet, inactive
     and J/K order stay on keys())."""
     return [f"{agent.get('host') or HOST}/d:" + agent["cwd"]] if agent.get("cwd") else []
 
@@ -394,8 +397,8 @@ def learn(state, agents):
 
 def relearn(state, a):
     """The same for everything else kept by keys(): lane, inactive, alerts off, revisit, pin, J/K order. A session-id
-    change (resume, /clear) then a reboot (new terminal ids) lost both mlabs-marketing lanes, beast-arch 2026-11-25:
-    only queue membership was re-keyed. Each found by any one current key takes the others too. True if any changed."""
+    change (resume, /clear) then a reboot (new terminal ids) lost both lanes of a workspace: only queue membership
+    was re-keyed. Each found by any one current key takes the others too. True if any changed."""
     ks, new = keys(a), False
     for name in ("inactive", "quiet", *HAND):
         have = state.get(name) or []
@@ -485,8 +488,8 @@ def position(state, queue, agent):
 
 
 def members(state, live, queue, everyone=False):
-    """The queue's agents: your order first (J/K), then the rest blocked, done, idle, working; inactive ones last
-    (Ben 2026-11-14). Without everyone, only the waiting ones. Unsorted always lists everyone: it is where agents are
+    """The queue's agents: your order first (J/K), then the rest blocked, done, idle, working; inactive ones last.
+    Without everyone, only the waiting ones. Unsorted always lists everyone: it is where agents are
     filed from."""
     rank = {"blocked": 0, "done": 1, "idle": 2, "working": 3}
     everyone = everyone or queue == UNSORTED
@@ -512,11 +515,12 @@ def move(state, live, queue, agent, d, everyone=True):
     return j
 
 
-# --- the sidebar's order (Ben 2026-11-14: "resortable by workspace order", "resortable by herdr-queues order") ----
+# --- the sidebar's order: by workspace order, or by herdr-queues order ---------------------------------------------
 # `s` in the popup flips every machine's workspace order between the queues' order and your own. Your own is saved
 # (state["order"], per host, workspace ids) when it is left, and put back exactly; workspaces made since go last.
 # herdr's agent panel (ui.agent_panel_sort = "spaces") follows the workspace order, so it moves too. workspace.move is
-# a socket call the CLI lacks: run here, or over ssh on another machine (not one this one can't reach, e.g. micro).
+# a socket call the CLI lacks: run here, or over ssh on another machine (not one this one can't reach, e.g. outbound-
+# only).
 
 # One request to this machine's herdr: a Unix socket, or on Windows a named pipe (herdr's socket API docs). A string,
 # because CALLS runs it over ssh on other machines too.
@@ -582,8 +586,7 @@ def apply_order(label, target, order):
     call(target, [["workspace.move", {"workspace_id": w, "insert_index": i}] for i, w in enumerate(order)])
 
 
-# --- inactive agents (Ben 2026-11-14: "ability to mark agents inactive, which removes them from the sidebar but keeps
-# them in herdr-queues") -------------------------------------------------------------------------------------------
+# --- inactive agents: off the sidebar, still in herdr-queues -------------------------------------------------------
 # `i` in the popup toggles it. An inactive agent's pane carries the token queues_inactive on its own server, and every
 # server gets an agent view hiding panes with that token: in a saved-machine client the selected server's view applies
 # to the combined list, so a token is the one mark that can't hit another machine's pane of the same id. Views and
@@ -598,7 +601,7 @@ VIEW = {"source": SOURCE, "filter": {"op": "not", "filter": {"op": "exists", "fi
 def view(state, host):
     """The agent view for one server. With heading entries the list is one list for every machine: sorted by the
     queues_rank token (queue, your order, then status in auto), and the headings shown are the viewing server's own,
-    each server keeping a set (2026-11-16 two-server sandbox: the selected server's view filters and sorts the combined
+    each server keeping a set (in a two-server sandbox the selected server's view filters and sorts the combined
     list; a herdr agent sort interleaves machines, workspace order can't)."""
     if not entries_on(state):
         return VIEW
@@ -627,7 +630,7 @@ def rank_of(state, a=None, q=None):
     if a is None:
         return f"{qi:03d}-"  # a prefix of every agent's rank in the queue: sorts first
     p = position(state, q, a)
-    # auto: the ones waiting on you float to the top of their queue, ahead of your J/K order (Ben 2026-11-16)
+    # auto: the ones waiting on you float to the top of their queue, ahead of your J/K order
     st = NEED.get(need(a), 7) if state.get("sort") == "auto" else 0
     return f"{qi:03d}-{st}-{9999 if p is None else p + 1:04d}-{a.get('host', '')}-{a.get('workspace', '')}"
 
@@ -641,8 +644,8 @@ def set_inactive(state, agent, on):
     state["inactive"] = sorted(k | set(keys(agent)) if on else k)
 
 
-# Alerts, per agent (Ben 2026-11-14: "easy to add or remove notifications for a given agent the same as we mark them
-# inactive"): `b` in the popup turns the watcher's notifications off for the selected agent, kept by its keys.
+# Alerts, per agent, toggled like inactive: `b` in the popup turns the watcher's notifications off for the selected
+# agent, kept by its keys.
 
 def quiet(state, agent):
     return any(k in state.get("quiet", []) for k in keys(agent))
@@ -653,8 +656,8 @@ def set_quiet(state, agent, on):
     state["quiet"] = sorted(k | set(keys(agent)) if on else k)
 
 
-# Flags at the end of an agent's label (Ben 2026-11-19). revisit: set by hand, cleared when you next focus the agent
-# ("it's meant to be a revisit flag"); pin: set by hand, stays until you clear it; lowctx: below `context N` % left.
+# Flags at the end of an agent's label. revisit: set by hand, cleared when you next focus the agent; pin: set by hand,
+# stays until you clear it; lowctx: below `context N` % left.
 # Every glyph is yours: `status revisit|pin|lowctx GLYPH|default`, like the marks.
 FLAGS = {"revisit": "🔖", "pin": "📌", "lowctx": "🪫", "park": "💤"}
 HAND = ("revisit", "pin")  # the ones you set
@@ -686,8 +689,8 @@ def flags_of(state, a):
                   and not inactive(state, a) else [])
 
 
-# Lanes (Ben 2026-11-18): a short tag of your own on one agent, to tell apart agents sharing a workspace ("urgent",
-# "chores" on two mlabs-marketing sessions). Shown between the machine icon and the workspace name (Ben).
+# Lanes: a short tag of your own on one agent, to tell apart agents sharing a workspace ("urgent", "chores" on two
+# sessions in one repo). Shown between the machine icon and the workspace name.
 def lane(state, agent):
     return next((state["lanes"][k] for k in keys(agent) if k in state.get("lanes", {})), "")
 
@@ -697,16 +700,16 @@ def set_lane(state, agent, name):
     state["lanes"] = dict(ls, **{k: name for k in keys(agent)}) if name else ls
 
 
-# Sidebar token (Ben 2026-11-15: "alert status - queue name - workspace name - machine name"). Every agent's pane
+# Sidebar token (alert status, queue name, workspace name, machine name). Every agent's pane
 # carries its queue (queues_queue), as the queue's icon when it has one, for herdr's [ui.sidebar.agents] rows as
 # "$queues_queue". herdr cuts a narrow row at its end, so a one-character icon leaves the width to the workspace name
-# (Ben: "i'm good with queue emojis to save space"). `queues.py icon QUEUE EMOJI` sets one. The machine's icon is
+# (emoji save space). `queues.py icon QUEUE EMOJI` sets one. The machine's icon is
 # another plugin's job (herdr-machine-icons, "$machine_icon").
 def icon(state, name):
     return state.get("icons", {}).get(name, name)
 
 
-# queues_label: queue icon, machine icon, workspace name as ONE token, "🔥🐭 station-maintenance" (Ben 2026-11-15: no
+# queues_label: queue icon, machine icon, workspace name as ONE token, "🔥🐭 billing-api" (no
 # divider between the emoji and the name). herdr puts " · " between a row's tokens (none after state_icon) and has no
 # setting for it, so the row is ["state_icon", "$queues_label"]. The machine icon is herdr-machine-icons' token on the
 # same pane; a workspace rename shows within the watcher's minute.
@@ -730,7 +733,7 @@ def context_left(a):
 
 
 def low_context(state, a):
-    """Ben 2026-11-19: flag an agent with less than `context N` % of its context left (his: 60)."""
+    """Flag an agent with less than `context N` % of its context left (e.g. 60)."""
     left, n = context_left(a), (state or {}).get("low_context")
     return n is not None and left is not None and left < n
 
@@ -758,7 +761,7 @@ def label(a, qi, fmt=LABEL, machine=None, lane="", flags=""):
     return " ".join(out.split())
 
 
-# --- info tokens (Ben 2026-11-15): $model, $gitstatus, $usage, each a small predictable set of values, written on the
+# --- info tokens: $model, $gitstatus, $usage, each a small predictable set of values, written on the
 # agent's own machine by `refresh` (herdr runs it as agents change). `queues.py badge TOKEN VALUE EMOJI` shows an emoji
 # instead of a value. $usage is a bare number, so herdr's gt/lt rules can colour it; {usage_pct} in the label adds "%".
 INFO = SOURCE + "-info"
@@ -787,7 +790,7 @@ def git_of(cwd):
     """clean, dirty, ahead, behind, diverged, conflict; None outside a repository."""
     try:
         # --no-optional-locks: status otherwise takes index.lock to refresh the index, and a status killed by the timeout
-        # (a loaded machine) left the lock behind, failing the agent's next commit (beast-arch, 2026-11-18, three times).
+        # (a loaded machine) left the lock behind, failing the agent's next commit.
         r = subprocess.run(["git", "--no-optional-locks", "-C", cwd, "status", "--porcelain=v2", "--branch"],
                            capture_output=True, text=True, timeout=3)
     except (OSError, subprocess.TimeoutExpired, TypeError):
@@ -875,7 +878,7 @@ def last_reply(sid):
     return None
 
 
-# A request without a "?" (confluence-consist 2026-11-16: "Reply with pass or fail for each check."): a phrase that asks
+# A request without a "?" ("Reply with pass or fail for each check."): a phrase that asks
 # wherever it stands, or a sentence that opens by asking you to do something.
 ASK = re.compile(r"\b(?:tell me|let me know|reply with|send me|your call)\b|(?:^|[.!:]\s+|\n\s*(?:[-*]|\d+\.)?\s*)"
                  r"(?:(?:then|now|please|so),?\s+)*(?:reply|run|confirm|choose|pick|approve|paste|answer|decide|type)\b", re.I)
@@ -893,21 +896,21 @@ def asks_text(text):
     while len(paras) > 1 and CODE.match(paras[-1]):
         paras.pop()
     last = QUOTED.sub("", paras[-1] if paras else "")   # a "?" in quotes or code is a title: 'the HN "Who is hiring?" check'
-    # an offer for later is no question (Ben 2026-12-10: "answering the same questions on decide over and over": decide
-    # nudged on "If a questionnaire arrives, tell me" 7 times in 5 h): a sentence that opens with if/when/once and asks
+    # an offer for later is no question (agent-decide kept nudging on "If a questionnaire arrives, tell me"): a sentence
+    # that opens with if/when/once and asks
     # nothing with "?" is dropped before looking
     last = " ".join(x for x in re.split(r"(?<=[.!?])\s+|\n+", last) if "?" in x or not OFFER.match(x))
     return "?" in last or bool(ASK.search(last))
 
 
-BG = re.compile(r"· \d+ (shells?|monitors?|background tasks?)\b")  # a Monitor too (trstn-meta, 2026-12-03)
+BG = re.compile(r"· \d+ (shells?|monitors?|background tasks?)\b")  # a Monitor too
 
 
 RULE = re.compile(r"^\s*─")
 
 
 def draft(pane, machine=None):
-    """A prompt typed into the agent's box and not sent (Ben 2026-11-19): the text between the box's two rules, Claude
+    """A prompt typed into the agent's box and not sent: the text between the box's two rules, Claude
     Code's dim (SGR 2) suggestion dropped, the ❯ mark and blanks stripped."""
     try:
         ansi = herdr(machine, "agent", "read", pane, "--source", "visible", "--ansi", timeout=4)
@@ -921,7 +924,7 @@ def draft(pane, machine=None):
 
 
 # Claude Code's permission dialog ("Do you want to proceed?" over "❯ 1. Yes / 2. ... / 3. No"). herdr reads it as
-# blocked, but not always (Ben 2026-11-19: "under some circumstances"): the screen is the fallback. Only the bottom of
+# blocked, but not always: the screen is the fallback. Only the bottom of
 # the screen counts, where the dialog stands in for the input box, so a quoted one in the conversation doesn't.
 PERM_Q = re.compile(r"^\W*Do you want to .*\?\s*$", re.M)
 PERM_YES = re.compile(r"^\W*1\. Yes\b", re.M)
@@ -944,7 +947,7 @@ def background(pane):
         return False
 
 
-# --- parking (Ben 2026-11-26, fleet task 51): after a reboot every Claude session came back, the inactive ones too.
+# --- parking: after a reboot every Claude session came back, the inactive ones too.
 # With `park on`, marking an agent inactive also asks it to wind down; once it answers PARK-READY the watcher on its
 # machine types /exit. Its pane is then a plain shell (nothing for herdr's restore to resume), and the popup keeps it
 # from state.parked {"s:<session>": record} until Enter or i resumes it. Nothing is ever killed: no ctrl+c, ctrl+d, Esc.
@@ -962,8 +965,8 @@ def sid_of(a):
 
 def live_sid(sid, sessions=None):
     """The session the pane shows: herdr's id, or the background job Claude Code parked it into (its sessions file's
-    parkedJobId; the pane then shows the fork, a new session id herdr doesn't report). Ben 2026-12-12: resume-maker at
-    51% got no 🪫, as its context was read from the session it left at 08:40.
+    parkedJobId; the pane then shows the fork, a new session id herdr doesn't report). Without
+    this, a parked session got no 🪫, as its context was read from the session it left.
     ponytail: this machine's sessions only: another machine's agent keeps herdr's id."""
     if not sid:
         return sid
@@ -1013,7 +1016,7 @@ def session_name(machine, pane):
 
 
 def submit_key():
-    """Claude's submit key from ~/.claude/keybindings.json: Ben's Enter is a newline and alt+enter submits."""
+    """Claude's submit key from ~/.claude/keybindings.json: where Enter is a newline, alt+enter submits."""
     try:
         kb = json.load(open(os.path.join(claude_dir(), "keybindings.json"), encoding="utf-8"))
         chat = [b["bindings"] for b in kb["bindings"] if b.get("context") == "Chat"]
@@ -1022,8 +1025,8 @@ def submit_key():
         return "enter"
 
 
-# Remote Control lists sessions by their Claude name, so it follows the sidebar's (Ben 2026-12-08: "the remote-control
-# names do not correspond to the herdr-queues names ... game dev and mlabs management lanes need tags").
+# Remote Control lists sessions by their Claude name, so it follows the sidebar's (with `names on`): lanes tell apart
+# two sessions in one workspace there too.
 def sidebar_name(state, a, ws):
     """'[lane] workspace icon', as the claude() launcher names a session ('workspace icon') plus the lane."""
     ln, icon = lane(state, a), (a.get("tokens") or {}).get("machine_icon") or machine_icons().get(HOST, "")
@@ -1062,8 +1065,8 @@ def name_sync(ags, wait=600):
 
 
 def submit(machine, pane, text):
-    """herdr's agent prompt types the text and Enter. Where Enter is a newline (Ben's keybindings, alt+enter submits:
-    sandbox 2026-11-26, the ask sat in the box) the text is still there a second later, and alt+enter sends it. Under
+    """herdr's agent prompt types the text and Enter. Where Enter is a newline (custom keybindings, alt+enter
+    submits: the ask sat in the box) the text is still there a second later, and alt+enter sends it. Under
     Claude's default keys the box is empty by then and nothing more is sent."""
     herdr(machine, "agent", "prompt", pane, text, timeout=10)
     for _ in range(3):
@@ -1175,7 +1178,7 @@ def screen_ready(machine, pane):
 def park_pass(state, reached, now=None):
     """The watcher's minute, for agents asked to park on every machine it reached this pass ({host: (label, agents)};
     label "" = here): /exit once one is stopped, its box empty and its last reply ends PARK-READY; parked once its pane
-    runs no agent. Every machine this desk reaches, not just its own: carbon runs no watcher (README: one per desk), so
+    runs no agent. Every machine this desk reaches, not just its own: a machine that isn't a desk runs no watcher, so
     its agents would stay asked for ever. One that never answers stays asked. Mutates state; True if it changed."""
     now, ch = now or time.time(), False
     for r in (state.get("parked") or {}).values():
@@ -1196,7 +1199,7 @@ def park_pass(state, reached, now=None):
     return ch
 
 
-# --- park suggestions (Ben 2026-11-26): a stopped agent nobody has touched for `suggest-park N` days (default 3)
+# --- park suggestions: a stopped agent nobody has touched for `suggest-park N` days (off by default)
 # gets queues_park on its own machine; the popup says "park?", the sidebar shows 💤 with `suggest-park-sidebar on`.
 TRANSCRIPT = {}  # session id -> its transcript's path: globbing every project folder each minute is wasteful
 
@@ -1336,9 +1339,9 @@ def sock(method, params):
 
 def spin_rate(state):
     """This machine's spinner frames a second: `host HOST spin N|off`, else 1. Each frame is a metadata update per working
-    agent, which the herdr server redraws: 4/s cost ~6 % of a core on micro (i3-3227U, 2026-11-16, station-maintenance
-    fleet 39) and 10-17 % on beast-arch with ~6 agents working (2026-11-19: 3-6 % with the spinner paused), so the
-    default dropped from 4 to 1 (Ben 2026-11-19). 0 = off: the mark stays as it is."""
+    agent, which the herdr server redraws: 4/s cost ~6 % of a core on an old laptop CPU and
+    10-17 % on a 16-core desktop with ~6 agents working (3-6 % with the spinner paused), so the default dropped from 4
+    to 1. 0 = off: the mark stays as it is."""
     v = host_setting(state, HOST, "spin")
     return 0.0 if v == "off" else float(v) if v else 1.0
 
@@ -1380,7 +1383,7 @@ def spin_loop():
             time.sleep(5)  # no server (yet): try again later
 
 
-# --- heading entries (experimental, Ben 2026-11-15) -------------------------------------------------------------------
+# --- heading entries (experimental) ----------------------------------------------------------------------------------
 # herdr gives plugins no sidebar clicks (herdrdev/herdr discussion #5806). So each queue's heading is an entry of its
 # own: an empty pane in a workspace of its own, reported as an agent (HEAD_AGENT), placed just above the queue's first
 # workspace. Clicking it focuses that pane; the pane.focused hook (`queues.py focused`) toggles the queue and puts focus
@@ -1397,7 +1400,7 @@ def agent_panes():
 
 def real(agents):
     """The agents (no heading entries), each with done for an unseen finish: herdr's idle means "seen" only for claude.
-    Other agents (pi on media-center, 2026-11-19) go straight from working to idle when they finish, so their idle
+    Other agents (pi, for one) go straight from working to idle when they finish, so their idle
     reads as done until you focus them (queues_seen = the state_change_seq, set by focused())."""
     out = [a for a in agents if not (a.get("tokens") or {}).get("queues_heading_for")]
     for a in out:
@@ -1416,8 +1419,8 @@ HEAD_FIELDS = ("arrow", "icon", "name", "active", "waiting", "hidden")
 
 
 def heading_text(state, q, counts, collapsed):
-    """A queue's heading from the `heading` format (Ben 2026-11-16: "headings should show the number of active agents by
-    default (there should be a token template for heading contents)"). counts: {active, waiting, hidden}; active = in
+    """A queue's heading from the `heading` format (by default the number of active agents).
+    counts: {active, waiting, hidden}; active = in
     the queue and not marked inactive, waiting = of those, blocked, asking or finished unseen, hidden = of those, kept
     off the sidebar by the collapse."""
     qi = icon(state, q) if q != UNSORTED else ""
@@ -1465,7 +1468,7 @@ def entries_sync(state, listed):
     with open(os.path.join(STATE_DIR, "entries.lock"), "w") as lk:
         file_lock(lk)
         # By token, not by agent: herdr re-detects a new pane once its shell is up and drops the reported agent, so the
-        # agent is reported again whenever it is missing (else every pass made another heading: 2026-11-15 sandbox).
+        # agent is reported again whenever it is missing (else every pass made another heading).
         heads_here = [p for p in json.loads(herdr(None, "pane", "list"))["result"]["panes"]
                       if (p.get("tokens") or {}).get("queues_heading_for")]
         agents_now = {a["pane_id"]: a for a in real(json.loads(herdr(None, "agent", "list"))["result"]["agents"])}
@@ -1528,7 +1531,7 @@ def focused():
             fh.write(ev.get("workspace_id") or "")
         # you looked at it: a finished agent's mark dims (herdr's own seen state is per client, the server's stays done)
         a = next((a for a in sock("agent.list", {})["result"]["agents"] if a["pane_id"] == pane), None)
-        if a:  # you came back to it: the revisit flag has done its job (Ben 2026-11-19); pin stays
+        if a:  # you came back to it: the revisit flag has done its job; pin stays
             st = load()
             if revisit(st, a):
                 set_flag(st, a, "revisit", False)
@@ -1546,7 +1549,7 @@ def focused():
         back = ""
     if back and back not in {p.get("workspace_id") for p in panes.values()}:
         # the workspace you were on closed (an agent restarted) and herdr moved focus to its neighbour, this heading:
-        # no click, so no toggle (Ben 2026-12-11: "the folders keep un-collapsing and re-collapsing on their own")
+        # no click, so no toggle (else queues collapsed and reopened on their own)
         return
     state = load()
     setting(state, "collapse", [q])
@@ -1580,7 +1583,7 @@ def refresh(fresh_info=True):
 
 def changed(reqs, agents):
     """Only the token reports that change something: each one re-renders herdr's sidebar, and resending all of them
-    made a heading click take seconds (Ben 2026-11-16: "very slow and inconsistent")."""
+    made a heading click take seconds."""
     now = {a["pane_id"]: a.get("tokens") or {} for a in agents}
     return [r for r in reqs if r[0] != "pane.report_metadata" or r[1]["pane_id"] not in now
             or any((now[r[1]["pane_id"]].get(k) or None) != (v or None) for k, v in r[1]["tokens"].items())]
@@ -1601,7 +1604,7 @@ def refresh_once(fresh_info=True):
         listed.sort(key=lambda a: ids.index(a["workspace_id"]) if a.get("workspace_id") in ids else len(ids))
         reqs, before = [], [dict(a, tokens=dict(a.get("tokens") or {})) for a in listed]
         # A status change re-reads only its own agent: reading every transcript and screen first held a red mark for
-        # 30 s after Ben answered (beast-arch plugin log, 2026-11-16).
+        # 30 s after you answered.
         ev = json.loads(os.environ.get("HERDR_PLUGIN_EVENT_JSON") or "{}").get("data", {}).get("pane_id")
         only = ev if os.environ.get("HERDR_PLUGIN_EVENT") == "pane.agent_status_changed" else None
         for a in listed:
@@ -1610,7 +1613,7 @@ def refresh_once(fresh_info=True):
                 t = info(a, state)
                 reqs.append(["pane.report_metadata", {"pane_id": a["pane_id"], "source": INFO, "tokens": t}])
                 a["tokens"] = {**(a.get("tokens") or {}), **t}
-        state = load()  # read again: a heading click while this run read transcripts was undone (Ben 2026-12-12)
+        state = load()  # read again: a heading click while this run read transcripts was undone
         call(None, changed(reqs + hiding(state, listed), before))
         entries_sync(state, listed)
 
@@ -1624,7 +1627,7 @@ def machine_icons():
         return {}
 
 
-# --- the sidebar's look (Ben 2026-11-15) ------------------------------------------------------------------------------
+# --- the sidebar's look ----------------------------------------------------------------------------------------------
 # Colours come from a fixed palette, so herdr's rules never change: the label and heading carry an invisible marker,
 # n word joiners (U+2060) for palette slot n, and the rules (`queues.py rows`) match them longest first. herdr can only
 # colour a token by its own text. "own" status marks (instead of herdr's state_icon) let the label start with padding
@@ -1633,21 +1636,20 @@ def machine_icons():
 SIDEBAR_COLOURS = {"red": "#ff5555", "orange": "#ffb86c", "yellow": "#f1fa8c", "green": "#50fa7b", "cyan": "#8be9fd",
                    "purple": "#bd93f9", "pink": "#ff79c6", "grey": "#6272a4"}  # Dracula
 WJ, PAD = "\u2060", "\u2800"
-# Emoji, so they carry their own colour: a herdr rule colours a whole token, never one character of it (Ben
-# 2026-11-16: status icons "brighter and colored", and a coloured spinner).
-# Ben 2026-11-16: idle should not catch the eye (blank), a checked agent dims, a question differs from "job done",
+# Emoji, so they carry their own colour: a herdr rule colours a whole token, never one character of it.
+# Idle should not catch the eye (blank), a checked agent dims, a question differs from "job done",
 # and an agent waiting on its own shell or subagent needs nothing from you. Width-1 marks are padded to two.
-# Done: one check shape, green until seen (Ben: "the same as the grey checkbox but green"): no emoji is a bare green
+# Done: one check shape, green until seen: no emoji is a bare green
 # check, so ✔ (text, unlike ✅) turns its row green by rule, as 🔴 turns a blocked row red.
 MARKS = {"blocked": "🔴", "draft": "📝", "asks": "❓", "asks_seen": "❔", "done": "✔", "done_seen": "✓", "background": "⏳",
          "idle": PAD * 2, "working": "\uee06", "unknown": "·"}
-# A Nerd Font arc (Symbols Nerd Font, on every desk), turning (Ben: moons, clocks, globe all rejected). Frames are a
+# A Nerd Font arc (Symbols Nerd Font), turning. Frames are a
 # list: a frame may be more than one character.
 SPIN = ["\uee06", "\uee07", "\uee08", "\uee09", "\uee0a", "\uee0b"]
 # Each mark may colour its row: a herdr rule colours a whole token, so a coloured spinner means a coloured row. Palette
 # names (the label's invisible marker), so no config change. `queues.py status NAME color COLOUR|none`.
 MARK_COLOURS = {"blocked": "red", "done": "green", "working": "yellow"}
-# auto sort (Ben 2026-11-16): stuck on you first, then finished and not yet looked at, then working (its own background
+# auto sort: stuck on you first, then finished and not yet looked at, then working (its own background
 # shell counts), idle last; a question or a finish you have looked at is idle.
 NEED = {"blocked": 0, "draft": 1, "asks": 1, "done": 2, "working": 3, "background": 3, "asks_seen": 4, "done_seen": 4, "idle": 4}
 
@@ -1712,7 +1714,7 @@ def rows_toml(state):
              for i, c in reversed(list(enumerate(SIDEBAR_COLOURS.values())))]
     head = '{ token = "$queues_heading", bold = true, rules = [' + ", ".join(slots) + "] }"
     if state.get("mark") == "own":
-        # an unstyled token is herdr's dim comment grey: names get the bright text colour (Ben 2026-11-16)
+        # an unstyled token is herdr's dim comment grey: names get the bright text colour
         lab = ('{ token = "$queues_label", fg = "#f8f8f2", rules = ['
                + ", ".join(slots) + "] }")
         rows = [f"  [{head}],", f"  [{lab}],"]
@@ -1755,8 +1757,8 @@ def hiding(state, agents, host=HOST):
             else:
                 mi = host_setting(state, a.get("host"), "icon") or (a.get("tokens") or {}).get("machine_icon") or ""
                 text = f"{mi} {a.get('host', '')}".strip()
-            # Every heading on its group's first agent's first row, flush left (Ben 2026-11-16: headings that rode on
-            # the row above sat two columns in, as herdr indents an entry's later rows: "visually confusing").
+            # Every heading on its group's first agent's first row, flush left (headings that rode on
+            # the row above sat two columns in, as herdr indents an entry's later rows).
             above[a["pane_id"]] = text + colour(a)
             last = key
     spin = state.get("spinner")
@@ -1765,7 +1767,7 @@ def hiding(state, agents, host=HOST):
         q = queue_of(state, a)
         qi = None if q == UNSORTED else icon(state, q)
         # Under a heading the heading carries the colour and names keep herdr's text colour: a whole name in red or
-        # green was hard to read on Ben's translucent terminal (2026-11-16). Blocked stays red (the 🔴 rule).
+        # green was hard to read on a translucent terminal. Blocked stays red (the 🔴 rule).
         mc = mark_colour(state, need(a)) if own else None  # the mark's colour takes the row, over the queue's
         body = label(a, qi, fmt, host_setting(state, a.get("host"), "icon"), lane(state, a),
                      " ".join(g for n, g, _ in flags_of(state, a) if n != "park" or state.get("suggest_park_sidebar"))) + (
@@ -1775,11 +1777,11 @@ def hiding(state, agents, host=HOST):
             # herdr indents the label two when a heading is above it; the rest of the group pads to match
             body = (("" if a["pane_id"] in above else PAD * 2) if heads else PAD if entries else "") + f"{mark} {body}"
         return {TOKEN: "1" if a["pane_id"] in hidden else None, "queues_queue": qi, "queues_label": body,
-                "queues_heading": above.get(a["pane_id"]), "queues_heading_after": None,  # retired 2026-11-16; cleared
+                "queues_heading": above.get(a["pane_id"]), "queues_heading_after": None,  # retired; cleared
                 "queues_rank": rank_of(state, a) if entries else None}
     reqs = [["pane.report_metadata", {"pane_id": a["pane_id"], "source": SOURCE, "tokens": tokens(a)}] for a in agents]
     # Always set: the viewing client's server filters every machine's list, so a server with nothing of its own to
-    # hide clearing it brought back other machines' hidden agents (Ben 2026-11-16, micro after a refresh).
+    # hide clearing it brought back other machines' hidden agents.
     return reqs + [["agent.view.set", view(state, host)]]
 
 
@@ -1922,7 +1924,7 @@ def wayland_env():
 
 
 # Windows, natively or from WSL (powershell.exe through WSL's interop): user32 lists and raises windows, SendKeys types
-# (station-maintenance fleet 37, 2026-11-16). One resident PowerShell per process: starting one costs ~0.3 s (3.5 s in
+# One resident PowerShell per process: starting one costs ~0.3 s (3.5 s in
 # a starved VM) and a jump makes a dozen calls.
 def wsl():
     try:
@@ -1994,7 +1996,7 @@ def winps(op, arg=""):
         p, wait = WINPS_PROC[0], 30
         try:
             if p is None or p.poll() is not None:
-                wait = 90  # starting: ~0.3 s on a desk, 30 s in a starved VM's desktop session (fleet 37)
+                wait = 90  # starting: ~0.3 s on a desk, 30 s in a starved VM's desktop session
                 enc = base64.b64encode(WINPS.encode("utf-16-le")).decode()
                 p = WINPS_PROC[0] = subprocess.Popen(
                     ["powershell" if WIN else "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
@@ -2069,8 +2071,8 @@ def press(d, *names):
 
 def goto_keys():
     """The keys that open Goto in the herdr client on this desk (its own config.toml, which also serves --remote
-    windows), e.g. ["ctrl+b", "a"]; None when that can't be known. herdr's default is prefix+g; prefix+a is Ben's, and
-    by default it is nothing while prefix+s is settings, where blind keys moved about (headless sway, 2026-11-16)."""
+    windows), e.g. ["ctrl+b", "a"]; None when that can't be known. herdr's default is prefix+g; prefix+a is a common
+    rebinding, and by default it is nothing while prefix+s is settings, where blind keys moved about."""
     try:
         import tomllib
         cfg = os.path.join(os.environ["APPDATA"] if WIN else os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
@@ -2139,7 +2141,7 @@ def focus(d, w):
     elif d == "sway":
         sway(f"[con_id={w}] focus")
     elif d == "hyprland":
-        # Hyprland 0.57 (Lua config) parses dispatch as Lua: the old form is an error there (Arch VM, 2026-11-16).
+        # Hyprland 0.57 (Lua config) parses dispatch as Lua: the old form is an error there.
         if hyprctl("dispatch", "focuswindow", f"address:{w}").strip() != "ok":
             hyprctl("dispatch", f'hl.dsp.focus({{window = "address:{w}"}})')
     elif d == "gnome":
@@ -2360,7 +2362,7 @@ def follow(label, ms):
 
 
 # The far end of a machine's one ssh (LINK): relay lines in on stdin, its jump requests out on stdout (TAIL); it exits
-# when the watcher closes stdin. One standing session per machine, not two (station-maintenance 2026-12-05: sshd's
+# when the watcher closes stdin. One standing session per machine, not two (sshd's
 # MaxSessions=10 is per multiplexed connection).
 RELAY_SINK = r'''
 import json, os, re, sys, threading
@@ -2382,7 +2384,7 @@ LINKS = {}  # ssh target: its LINK process (follow starts it, relay writes to it
 
 def relay(ms):
     """This server's agents, with what the waiting ones need, to every other machine over one ssh each, when they
-    change and every 20 s. A popup there shows them only if it can't reach this machine itself (micro)."""
+    change and every 20 s. A popup there shows them only if it can't reach this machine itself (outbound-only)."""
     # ponytail: sent to every machine, needed only by those that can't reach this one; a few KB a change.
     cache, last, sent = {}, None, 0
     while True:
@@ -2416,8 +2418,8 @@ def relay(ms):
 
 def perm_watch(every=2):
     """A Claude permission dialog herdr doesn't report: herdr keeps such an agent "working" and fires no status event,
-    so the event-driven refresh never looks (mlabs-marketing, Ben 2026-11-20: "agents that are blocked that are marked
-    as still running"). Every 2 s (15 s in 0.45: Ben 2026-11-21 "the biggest problem is the length of the delay"), the
+    so the event-driven refresh never looks (blocked agents shown as still running). Every 2 s (15 s in 0.45 was too
+    slow), the
     screen of each claude herdr calls working or that carries the mark (a screen read is ~2 ms); a change in what it
     shows re-tokens the sidebar. Every 30 s it also keeps Claude's session names in step with the sidebar (name_sync)."""
     n = 0
@@ -2436,7 +2438,7 @@ def perm_watch(every=2):
             pass
 
 
-# Event-driven (0.47, Ben 2026-11-21: "is there any way we can do this without polling at all"): Claude's own hooks.
+# Event-driven (0.47, rather than polling): Claude's own hooks.
 # PermissionRequest fires as the dialog opens (sandbox: 0.1 s before it is drawn); PostToolUse(Failure),
 # UserPromptSubmit and Stop after it is answered (0.2 s after "Yes"). "No" and Esc fire no hook, but herdr then reports
 # the agent idle, and that status event re-reads the screen (info). `queues.py hooks` adds them to Claude's settings.
@@ -2522,7 +2524,7 @@ def perm_changes(agents):
 
 def draft_changes(agents):
     """The 📝 mark follows the box: typing or deleting a draft fires no herdr event, so a mark set at the last status
-    change stayed after the draft was deleted (Ben 2026-11-25). Every stopped claude's box, on perm_watch's pass."""
+    change stayed after the draft was deleted. Every stopped claude's box, on perm_watch's pass."""
     ch = []
     for a in agents:
         if a.get("agent") != "claude" or a.get("agent_status") not in ("done", "idle"):
@@ -2535,7 +2537,7 @@ def draft_changes(agents):
 
 def on_state_change():
     """Redraw this machine's sidebar as soon as the queues change (a collapse clicked on another machine arrives here as
-    a new state file); the 60 s nag pass was the only redraw before (Ben 2026-11-16: collapse "inconsistent")."""
+    a new state file); the 60 s nag pass was the only redraw before (a collapse looked inconsistent)."""
     seen = None
     while True:
         try:
@@ -2571,7 +2573,7 @@ def watch(notify=True):
 
 def publish_version():
     """This machine's plugin version into the shared state: the state's meaning changes between releases (0.28's rank
-    order, 0.31's folder keys), so the popup says when machines differ (micro's review, 2026-11-16)."""
+    order, 0.31's folder keys), so the popup says when machines differ."""
     state = load()
     if (state.get("versions") or {}).get(HOST) != VERSION:
         state.setdefault("versions", {})[HOST] = VERSION
@@ -2580,7 +2582,7 @@ def publish_version():
 
 def newer(state, host):
     """The host runs a newer release than this copy: its labels are its own (an older watcher repainting them every
-    minute dropped 0.36's lanes from beast-arch's sidebar while carbon and micro were on 0.33/0.34, 2026-11-18)."""
+    minute dropped 0.36's lanes from a sidebar while other machines were on 0.33/0.34)."""
     v = (state.get("versions") or {}).get(host)
     try:
         return tuple(map(int, v.split("."))) > tuple(map(int, VERSION.split(".")))
@@ -2589,7 +2591,7 @@ def newer(state, host):
 
 
 def skew(state, ms):
-    """"" when every machine runs this version, else what differs ("carbon ?" = a release older than 0.32)."""
+    """"" when every machine runs this version, else what differs ("laptop ?" = a release older than 0.32)."""
     vs = dict.fromkeys((h for h, _ in ms.values()), "?") | (state.get("versions") or {})
     vs[HOST] = VERSION  # this copy, whether or not its watcher has published yet
     odd = sorted(f"{h} {v}" for h, v in vs.items() if v != VERSION)
@@ -2597,8 +2599,8 @@ def skew(state, ms):
 
 
 def follow_install(lock):
-    """A `herdr plugin install`/update leaves a running process on the old code: re-exec onto the new one (Ben
-    2026-11-15). For the watcher and the spinner."""
+    """A `herdr plugin install`/update leaves a running process on the old code: re-exec onto the new one. For the
+    watcher and the spinner."""
     try:
         root = json.loads(herdr(None, "plugin", "list", "--plugin", PLUGIN, "--json"))["result"]["plugins"][0]["plugin_root"]
     except (RuntimeError, OSError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired):
@@ -2631,7 +2633,7 @@ def nag_due(seen, ags, now):
     return due
 
 
-UNSENT_AFTER = 5 * 60  # a reply typed into an idle agent's prompt and never sent (twice on 2026-11-14)
+UNSENT_AFTER = 5 * 60  # a reply typed into an idle agent's prompt and never sent
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
@@ -2665,7 +2667,7 @@ def unsent_due(seen, rows, now):
 
 
 def nag(ms, notify=True):
-    """Tell you, on this desk, about agents on any machine left waiting on you (station-maintenance fleet 30). With
+    """Tell you, on this desk, about agents on any machine left waiting on you. With
     notify False (watch --no-notify) only the inactive marks are kept up."""
     seen, unsent = {}, {}
     while True:
@@ -2694,9 +2696,9 @@ def nag(ms, notify=True):
                     seen_elsewhere += listed
                 try:
                     # read again for each machine: a pass of ssh calls takes seconds, and a heading click meanwhile was
-                    # undone by the state read at its start (the queue reopened, or one agent stayed out; Ben 2026-12-12)
+                    # undone by the state read at its start (the queue reopened, or one agent stayed out)
                     state = load()
-                    if state.get("sort") == "auto":  # waiting agents float up within their queue (Ben 2026-11-15)
+                    if state.get("sort") == "auto":  # waiting agents float up within their queue
                         hw = {a["workspace_id"] for a in heads_here}
                         rids = [w for w in ids if w not in hw]  # heading entries are placed by entries_sync
                         order = by_queues(state, listed, rids)
@@ -2743,8 +2745,8 @@ def nag(ms, notify=True):
 
 HELP = ("←→/h l/tab queue · ↑↓/j k pgup pgdn g G · enter: go to agent · m: move to queue · 1-9: move to that queue · a: waiting only/all · /: search every agent\n"
         "J/K: move down/up in the queue · i: inactive (off herdr's sidebar, sinks to the bottom) · b: alerts on/off · v/V: revisit/pin · x: mark seen · t: lane (a tag of your own)\nqueues: n new · r rename · d delete · </> reorder · s: sidebar: your order / queues / queues, waiting first · c: collapse queue · ,: settings · q quit")
-# The mouse (Ben 2026-11-14: "clickable buttons and scrolling of the agent list for mouse users"): each button sends its
-# key. Click a tab to open it, a line to select it, the selected line again to go to it; the wheel scrolls.
+# The mouse: each button sends its key. Click a tab to open it, a line to select it, the selected line again to go to
+# it; the wheel scrolls.
 BUTTONS = [("go", "enter"), ("▲", "K"), ("▼", "J"), ("move", "m"), ("waiting/all", "a"), ("inactive", "i"), ("alerts", "b"), ("revisit", "v"), ("pin", "V"), ("seen", "x"), ("sort", "s"), ("collapse", "c"), ("settings", ","), ("search", "/"),
            ("new", "n"), ("rename", "r"), ("delete", "d"), ("<", "<"), (">", ">"), ("quit", "q")]
 WHEEL_UP = getattr(curses, "BUTTON4_PRESSED", 0)
@@ -2760,8 +2762,8 @@ LATER = "saved; the sidebar follows within a minute (the watcher on your desk ap
 
 def mark_seen(state, agents, agent, ms):
     """Mark a stopped agent seen on its own server (queues_seen = its state_change_seq), as focusing its pane does.
-    Ben 2026-11-19: media-system's pi agent kept its ✔ after he opened it: its pane was already the focused one on
-    media-center, so herdr fired no pane.focused and nothing else tells a plugin what a client is showing. Going to
+    A pi agent kept its ✔ after it was opened: its pane was already the focused one on its machine, so herdr fired
+    no pane.focused and nothing else tells a plugin what a client is showing. Going to
     an agent from the popup, or x, marks it seen whatever the focus was. False when its server can't be reached."""
     if agent.get("agent_status") not in ("done", "idle"):
         return True
@@ -2775,7 +2777,7 @@ def mark_seen(state, agents, agent, ms):
         elif m in ms and not newer(state, ms[m][0]):
             call(ms[m][1], [req])
         else:
-            return False   # relayed (micro): only its own watcher reaches its server
+            return False   # relayed (outbound-only): only its own watcher reaches its server
     except (OSError, subprocess.SubprocessError):
         return False
     return retoken(state, agents, agent, ms) if m else True
@@ -2784,7 +2786,7 @@ def mark_seen(state, agents, agent, ms):
 def retoken(state, agents, agent, ms):
     """The sidebar tokens of the agent's machine, now. False when only its watcher can (relayed, or unreachable)."""
     m = agent["machine"]
-    if m not in ms or newer(state, ms[m][0]):  # relayed (micro): only its own watcher reaches its server
+    if m not in ms or newer(state, ms[m][0]):  # relayed (outbound-only): only its own watcher reaches its server
         return False
     try:
         call(ms[m][1], hiding(state, [a for a in agents if a["machine"] == m and not a.get("parked")], ms[m][0]))
@@ -3024,7 +3026,7 @@ def go(agent, ms):
     return None
 
 
-# Dracula, the fleet's palette (on 256 colours; plain ANSI otherwise). No A_DIM: unreadable on a translucent terminal.
+# Dracula (on 256 colours; plain ANSI otherwise). No A_DIM: unreadable on a translucent terminal.
 PALETTE = {"blocked": (203, 1), "done": (84, 2), "working": (228, 3), "idle": (103, 8), "machine": (141, 5),
            "workspace": (117, 6), "summary": (188, 7), "help": (103, 8), "tab": (236, 0), "tabbg": (141, 5),
            "select": (231, 7), "selectbg": (239, 4)}
@@ -3087,11 +3089,10 @@ def ui(scr):
     hits = []  # (y, x0, x1, what) of the last draw: ("tab", i), ("row", i), ("key", k)
     ms = machines()
     live = Live(ms)
-    # Every agent in the queue, waiting ones first (Ben 2026-11-14: a queue is worked through, so all of it shows);
+    # Every agent in the queue, waiting ones first (a queue is worked through, so all of it shows);
     # `a` narrows it to the ones waiting on you. The number on a tab counts the waiting ones.
     state, cur, sel, everyone, msg, drawn, top = load(), None, 0, True, "", None, 0
-    # Search (Ben 2026-11-19: "a / search mode ... and a hotkey chord that can open a search directly, so that it
-    # subsumes the other navigation apps"): None = off; a string = every agent on every machine matching it.
+    # Search (`/`, or straight from its own key): None = off; a string = every agent on every machine matching it.
     direct = "--search" in sys.argv[2:]
     query = "" if direct else None
     msg = skew(state, ms)
