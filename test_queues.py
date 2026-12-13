@@ -52,6 +52,10 @@ assert q.lane(st, a) == "urgent" and q.lane(st, b) == "chores"
 assert q.label(a, None, "{workspace}", lane="urgent") == "[urgent] a" and q.label(a, None, "{workspace}") == "a"
 assert q.label(a, None, "{lane} {workspace}", lane="urgent") == "[urgent] a" and q.label(a, None, "{lane} {workspace}") == "a"
 assert q.label(a, None, "{agent}", lane="x").endswith(" [x]")
+# a pane that names itself (several agents in one workspace): pane_name for {workspace}, pane_icon after it
+_n = A("p9", "benches", "idle"); _n["tokens"].update(pane_name="ai-plays", pane_icon="🐋")
+assert q.label(_n, "🔥") == "🔥🐭 ai-plays 🐋" and q.label(_n, None, "{workspace}", lane="x") == "[x] ai-plays 🐋", q.label(_n, "🔥")
+assert q.label(_n, None, "{pane_icon}{workspace}") == "🐋ai-plays"
 q.set_lane(st, a, ""); assert q.lane(st, a) == "" and q.lane(st, b) == "chores"
 # heading entries: text, and fake agents filtered
 st2 = {"queues": ["priority"], "icons": {"priority": "🔥"}}

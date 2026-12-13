@@ -396,6 +396,10 @@ It is a template. Fields: `{queue}` (icon, or name when it has none; empty while
 an empty field drops out with its spaces. A new agent, a status change or a renamed workspace shows at once (herdr runs `queues.py refresh`); `s`, a new template or a
 queue change shows within the watcher's minute. The watcher follows a plugin update by itself.
 
+Several agents in one workspace (a bench, a launcher's panes) can each name themselves: a `pane_name` token on the pane
+stands in for `{workspace}`, and a `pane_icon` token follows it (or goes where `{pane_icon}` puts it). Whatever starts
+the agent sets them: `herdr pane report-metadata PANE --source launcher --token pane_name=ai-plays --token pane_icon=🐋`.
+
 ### Flags: 🔖 revisit, 📌 pin, 🪫 low context
 
 Flags sit at the end of an agent's sidebar label, whatever your label format (`{flags}` places them yourself), and on

@@ -717,6 +717,9 @@ def icon(state, name):
 # fields {queue} {machine} {workspace} {host} {agent} {title} AND every token on the agent's pane by name ({folder},
 # {fold}, any plugin's). herdr's rows can't do this: a row is a list of tokens joined by " · ", and "$a$b" is refused.
 # A field the pane doesn't have is empty; empty fields drop out with their spaces.
+# A pane can name itself: its pane_name token stands in for {workspace} and its pane_icon token follows it (several
+# agents in one workspace, each told apart), set by whatever starts it: `herdr pane report-metadata PANE --source S
+# --token pane_name=NAME --token pane_icon=EMOJI`.
 LABEL = "{queue}{machine} {workspace}"
 PLAIN = "{workspace}"
 FIELDS = ("queue", "machine", "workspace", "lane", "host", "agent", "title", "model", "gitstatus", "usage", "usage_pct",
@@ -746,11 +749,13 @@ class Blank(dict):
 def label(a, qi, fmt=LABEL, machine=None, lane="", flags=""):
     if flags and "{flags}" not in fmt:  # the flags show whatever your format, at its end
         fmt += " {flags}"
+    if (a.get("tokens") or {}).get("pane_icon") and "{pane_icon}" not in fmt:
+        fmt = fmt.replace("{workspace}", "{workspace} {pane_icon}") if "{workspace}" in fmt else fmt + " {pane_icon}"
     if lane and "{lane}" not in fmt:  # a format of your own written before lanes still shows them
         fmt = fmt.replace("{workspace}", "{lane} {workspace}") if "{workspace}" in fmt else fmt + " {lane}"
     toks = {k: v for k, v in (a.get("tokens") or {}).items() if not k.startswith("queues_")}  # not its own
     f = Blank(toks, queue=qi or "", machine=machine or toks.get("machine_icon") or "",
-              workspace=a.get("workspace") or a.get("workspace_id", ""), lane=f"[{lane}]" if lane else "",
+              workspace=toks.get("pane_name") or a.get("workspace") or a.get("workspace_id", ""), lane=f"[{lane}]" if lane else "",
               host=a.get("host", ""),
               agent=a.get("agent", ""), title=a.get("terminal_title_stripped", ""),
               usage_pct=f"{toks['usage']}%" if toks.get("usage") else "", flags=flags)
