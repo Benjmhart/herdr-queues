@@ -546,3 +546,17 @@ q.load, q.herdr = dict, None   # herdr unset: a call would raise
 assert q.name_sync([]) == []
 q.load, q.herdr = _old
 print("opt-in ok")
+
+# a slow round keeps a machine's last list (micro under backup load, 2026-12-14); 3 failures in a row mark it down
+_L = q.Live.__new__(q.Live)
+_L.ms, _L.names, _L.names_at, _L.down, _L.fails, _L.last = {"m": ("box", "box")}, {}, {}, {}, {}, {}
+_ok = '{"result":{"agents":[{"pane_id":"w1:p1","workspace_id":"w1","agent":"claude","agent_status":"idle"}],"workspaces":[]}}'
+_old = q.herdr
+q.herdr = lambda m, *a, timeout=5: _ok
+assert [a["pane_id"] for a in _L.fetch("m")] == ["w1:p1"]
+def _slow(m, *a, timeout=5): raise subprocess.TimeoutExpired("herdr", timeout)
+q.herdr = _slow
+assert [a["pane_id"] for a in _L.fetch("m")] == ["w1:p1"] and [a["pane_id"] for a in _L.fetch("m")] == ["w1:p1"]
+assert _L.fetch("m") == [] and "m" in _L.down
+q.herdr = _old
+print("slow machine ok")

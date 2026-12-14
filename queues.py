@@ -181,7 +181,7 @@ class Live:
     def __init__(self, ms):
         self.ms, self.agents, self.summary, self.version = ms, [], {}, 0
         self.loaded = False
-        self.names, self.names_at, self.down = {}, {}, {}
+        self.names, self.names_at, self.down, self.fails, self.last = {}, {}, {}, {}, {}
         self.lock = threading.Lock()
         self.pool, self.reads = ThreadPoolExecutor(8), ThreadPoolExecutor(6)
         threading.Thread(target=self.run, daemon=True).start()
@@ -189,18 +189,27 @@ class Live:
     def fetch(self, m):
         if time.time() - self.down.get(m, 0) < 60:  # an offline machine is retried once a minute, not every round
             return []
+        bad = (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired)
         try:
-            ags = real(json.loads(herdr(m, "agent", "list", timeout=4))["result"]["agents"])
-            if time.time() - self.names_at.get(m, 0) > 30:  # workspace names change rarely: half the calls
-                ws = json.loads(herdr(m, "workspace", "list", timeout=4))["result"]["workspaces"]
-                self.names[m] = {w["workspace_id"]: w.get("label") or w["workspace_id"] for w in ws}
-                self.names_at[m] = time.time()
-        except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+            ags = real(json.loads(herdr(m, "agent", "list", timeout=8))["result"]["agents"])
+        except bad:  # a loaded link (a backup on either end) is slow, not down: keep its last list for 3 rounds
+            self.fails[m] = self.fails.get(m, 0) + 1
+            if self.fails[m] < 3:
+                return self.last.get(m, [])
             self.down[m] = time.time()
             return []
+        self.fails[m] = 0
+        if time.time() - self.names_at.get(m, 0) > 30:  # workspace names change rarely: half the calls
+            try:  # a failure keeps the names it had
+                ws = json.loads(herdr(m, "workspace", "list", timeout=8))["result"]["workspaces"]
+                self.names[m] = {w["workspace_id"]: w.get("label") or w["workspace_id"] for w in ws}
+                self.names_at[m] = time.time()
+            except bad:
+                pass
         for a in ags:
             a["machine"], a["host"] = m, self.ms[m][0]
             a["workspace"] = self.names.get(m, {}).get(a["workspace_id"], a["workspace_id"])
+        self.last[m] = ags
         return ags
 
     def read(self, key, m, pane):
