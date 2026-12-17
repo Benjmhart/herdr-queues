@@ -14,7 +14,7 @@ each with one line of what it needs. Enter jumps to the agent, switching the her
   queues.py host H icon E | host H color C   a machine's emoji (overrides herdr-machine-icons) and colour
   queues.py host H spin N|off|default         machine H's spinner frames a second (default 1)
   queues.py headings queue|machine|off;  collapse Q;  mark own|herdr;  spinner on|off;  badge model|gitstatus V [E]
-  queues.py status NAME GLYPH|default;  status NAME color COLOUR|none;  status spin 'F1 F2 ...'|default   (NAME: blocked draft asks asks_seen done done_seen background idle working unknown revisit pin lowctx park)
+  queues.py status NAME GLYPH|default;  status NAME color COLOUR|none;  status spin 'F1 F2 ...'|default   (NAME: blocked draft asks asks_seen done done_seen background stalled idle working unknown revisit pin lowctx park)
   queues.py context N|off    flag (🪫) an agent with less than N % of its context left; off by default
   queues.py park on|off      i also parks a Claude session: asked to wind down, it exits, Enter/i resumes it; off by default
   queues.py park PANE|here   park that agent now (for scripts), whatever the setting
@@ -846,6 +846,23 @@ def usage_of(sid, window=200000):
     return None
 
 
+def stalled(sid):
+    """True when the session's last reply is Claude Code's message for an API error (a usage limit, the server out of
+    reach): it can't act until that passes, and a prompt sent meanwhile waits."""
+    for path in glob.glob(os.path.join(claude_dir(), "projects", "*", f"{sid}.jsonl")):
+        with open(path, "rb") as fh:
+            fh.seek(max(0, os.path.getsize(path) - 65536))
+            lines = fh.read().splitlines()
+        for ln in reversed(lines):
+            try:
+                d = json.loads(ln)
+            except ValueError:
+                continue
+            if d.get("type") == "assistant":
+                return bool(d.get("isApiErrorMessage"))
+    return False
+
+
 def info(a, state):
     sid = sid_of(a)
     raw = {"model": model_of(sid) if sid else None, "gitstatus": git_of(a.get("foreground_cwd") or a.get("cwd")),
@@ -853,7 +870,8 @@ def info(a, state):
     b = state.get("badges", {})
     out = {k: (v if k == "usage" else b.get(k, {}).get(v, v)) if v else None for k, v in raw.items()}
     stopped = a.get("agent_status") in ("done", "idle")
-    out["queues_asks"] = "1" if stopped and sid and asks(sid) else None
+    out["queues_stalled"] = "1" if stopped and sid and a.get("agent") == "claude" and stalled(sid) else None
+    out["queues_asks"] = "1" if stopped and sid and not out["queues_stalled"] and asks(sid) else None
     out["queues_bg"] = "1" if stopped and a.get("agent") == "claude" and background(a["pane_id"]) else None
     out["queues_draft"] = "1" if stopped and a.get("agent") == "claude" and draft(a["pane_id"]) else None
     # idle or done: no dialog can be up (its event comes before Claude redraws, so the screen may still show it: Esc
@@ -1656,6 +1674,7 @@ WJ, PAD = "\u2060", "\u2800"
 # Done: one check shape, green until seen: no emoji is a bare green
 # check, so ✔ (text, unlike ✅) turns its row green by rule, as 🔴 turns a blocked row red.
 MARKS = {"blocked": "🔴", "draft": "📝", "asks": "❓", "asks_seen": "❔", "done": "✔", "done_seen": "✓", "background": "⏳",
+         "stalled": "⛔",
          "idle": PAD * 2, "working": "\uee06", "unknown": "·"}
 # A Nerd Font arc (Symbols Nerd Font), turning. Frames are a
 # list: a frame may be more than one character.
@@ -1664,8 +1683,8 @@ SPIN = ["\uee06", "\uee07", "\uee08", "\uee09", "\uee0a", "\uee0b"]
 # names (the label's invisible marker), so no config change. `queues.py status NAME color COLOUR|none`.
 MARK_COLOURS = {"blocked": "red", "done": "green", "working": "yellow"}
 # auto sort: stuck on you first, then finished and not yet looked at, then working (its own background
-# shell counts), idle last; a question or a finish you have looked at is idle.
-NEED = {"blocked": 0, "draft": 1, "asks": 1, "done": 2, "working": 3, "background": 3, "asks_seen": 4, "done_seen": 4, "idle": 4}
+# shell counts), idle, then stalled (a usage limit or API error) last; a question or a finish you have looked at is idle.
+NEED = {"blocked": 0, "draft": 1, "asks": 1, "done": 2, "working": 3, "background": 3, "asks_seen": 4, "done_seen": 4, "idle": 4, "stalled": 5}
 
 
 def need(a):
@@ -1675,6 +1694,8 @@ def need(a):
     if st in ("working", "blocked") or st not in ("done", "idle"):
         return st if st in ("working", "blocked") else "unknown"
     seen = st == "idle" or t.get("queues_seen") == str(a.get("state_change_seq"))
+    if t.get("queues_stalled"):  # a usage limit or API error: nothing to do there until it passes
+        return "stalled"
     if t.get("queues_draft"):  # you started a reply and didn't send it
         return "draft"
     if t.get("queues_asks"):
@@ -2724,7 +2745,8 @@ def nag(ms, notify=True):
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                     pass
                 for a in listed:
-                    if not notify or inactive(state, a) or quiet(state, a):  # put aside on purpose: no reminders
+                    if not notify or inactive(state, a) or quiet(state, a) or (a.get("tokens") or {}).get("queues_stalled"):
+                        # put aside on purpose, or stalled on a usage limit or API error: no reminders
                         continue
                     name = f"{ms[m][0]} {a.get('terminal_title_stripped') or a['pane_id']}"
                     ags.append(((m, a["pane_id"]), a.get("agent_status"), name))

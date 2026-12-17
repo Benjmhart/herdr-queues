@@ -96,6 +96,7 @@ D = lambda st, **tk: {"pane_id": "p", "agent_status": st, "state_change_seq": 7,
 assert q.need(D("done")) == "done" and q.need(D("done", queues_seen="7")) == "done_seen" and q.need(D("done", queues_seen="6")) == "done"
 assert q.need(D("done", queues_asks="1")) == "asks" and q.need(D("idle", queues_asks="1")) == "asks_seen"
 assert q.need(D("done", queues_bg="1")) == "background" and q.need(D("idle")) == "idle" and q.need(D("working")) == "working"
+assert q.need(D("done", queues_stalled="1", queues_draft="1")) == "stalled" and q.NEED["stalled"] > q.NEED["idle"]
 assert q.mark_of(D("done", queues_seen="7"), False) == "✓ " and q.mark_of(D("working"), True) == q.SPIN[0] + " "
 assert not q.asks_text('Done.\n\nThe next HN "Who is hiring?" check runs Dec 7.') and not q.asks_text("Ok.\n\nThe “Why?” card and `a?b` are fixed.")
 assert q.asks_text('Done.\n\nShall I run "make"?')
@@ -560,3 +561,17 @@ assert [a["pane_id"] for a in _L.fetch("m")] == ["w1:p1"] and [a["pane_id"] for 
 assert _L.fetch("m") == [] and "m" in _L.down
 q.herdr = _old
 print("slow machine ok")
+
+# stalled: the session's last reply is Claude Code's API-error message; a later reply clears it
+import json
+_cc = tempfile.mkdtemp(); os.makedirs(os.path.join(_cc, "projects", "p"))
+_old_cc, os.environ["CLAUDE_CONFIG_DIR"] = os.environ.get("CLAUDE_CONFIG_DIR"), _cc
+with open(os.path.join(_cc, "projects", "p", "s9.jsonl"), "w") as fh:
+    fh.write(json.dumps({"type": "assistant", "isApiErrorMessage": True, "message": {"content": []}}) + "\n"
+             + json.dumps({"type": "user", "message": {"content": "go on"}}) + "\n")
+assert q.stalled("s9") and not q.stalled("none")
+with open(os.path.join(_cc, "projects", "p", "s9.jsonl"), "a") as fh:
+    fh.write(json.dumps({"type": "assistant", "message": {"content": []}}) + "\n")
+assert not q.stalled("s9")
+os.environ.pop("CLAUDE_CONFIG_DIR") if _old_cc is None else os.environ.update(CLAUDE_CONFIG_DIR=_old_cc)
+print("stalled ok")
