@@ -986,7 +986,9 @@ def background(pane):
 PARK_ASK = ("[herdr-queues] You are being parked: this session will end and can be resumed later. At a safe point save "
             "all your work (commit, or write down anything not saved), stop everything you started as gracefully as you "
             "can (let background shells finish or stop them cleanly, finish or TaskStop subagents and monitors, stop any "
-            "loop), then end your reply with one line exactly: PARK-READY. If work is running now, finish it first.")
+            "loop). Anything that waits on the user (a question, a step only they can do) must stay visible after you "
+            "end: file it with `decide ask` or `errands add` if you have them, not only in your chat. Then end your "
+            "reply with one line exactly: PARK-READY. If work is running now, finish it first.")
 PARK_CANCEL = "[herdr-queues] Parking cancelled: this session stays. Carry on as before."
 PARK_EXIT_AGAIN = 60  # s: /exit typed again if the agent is still there (the first one lost to a redraw)
 
