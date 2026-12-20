@@ -548,7 +548,7 @@ assert q.name_sync([]) == []
 q.load, q.herdr = _old
 print("opt-in ok")
 
-# a slow round keeps a machine's last list (micro under backup load, 2026-12-14); 3 failures in a row mark it down
+# a slow round keeps a machine's last list (a machine under backup load); 3 failures in a row mark it down
 _L = q.Live.__new__(q.Live)
 _L.ms, _L.names, _L.names_at, _L.down, _L.fails, _L.last = {"m": ("box", "box")}, {}, {}, {}, {}, {}
 _ok = '{"result":{"agents":[{"pane_id":"w1:p1","workspace_id":"w1","agent":"claude","agent_status":"idle"}],"workspaces":[]}}'
