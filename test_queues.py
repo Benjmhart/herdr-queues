@@ -567,9 +567,14 @@ import json
 _cc = tempfile.mkdtemp(); os.makedirs(os.path.join(_cc, "projects", "p"))
 _old_cc, os.environ["CLAUDE_CONFIG_DIR"] = os.environ.get("CLAUDE_CONFIG_DIR"), _cc
 with open(os.path.join(_cc, "projects", "p", "s9.jsonl"), "w") as fh:
-    fh.write(json.dumps({"type": "assistant", "isApiErrorMessage": True, "message": {"content": []}}) + "\n"
+    fh.write(json.dumps({"type": "assistant", "isApiErrorMessage": True, "message": {"content": [
+        {"type": "text", "text": "You've hit your weekly limit · resets 3pm"}]}}) + "\n"
              + json.dumps({"type": "user", "message": {"content": "go on"}}) + "\n")
 assert q.stalled("s9") and not q.stalled("none")
+with open(os.path.join(_cc, "projects", "p", "s8.jsonl"), "w") as fh:   # an error that needs the user is no stall
+    fh.write(json.dumps({"type": "assistant", "isApiErrorMessage": True, "message": {"content": [
+        {"type": "text", "text": "Prompt is too long"}]}}) + "\n")
+assert not q.stalled("s8")
 with open(os.path.join(_cc, "projects", "p", "s9.jsonl"), "a") as fh:
     fh.write(json.dumps({"type": "assistant", "message": {"content": []}}) + "\n")
 assert not q.stalled("s9")

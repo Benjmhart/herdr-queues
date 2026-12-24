@@ -846,12 +846,16 @@ def usage_of(sid, window=200000):
     return None
 
 
+# the API errors that pass with time; any other (a prompt too long, a bad request, no credit) needs the user: not stalled
+PASSES = re.compile(r"limit|overloaded|\b5\d\d\b|connect|timed? ?out|unavailable|network|ECONN|fetch failed|try again", re.I)
+
+
 def stalled(sid):
-    """True when the session's last reply is Claude Code's message for an API error (a usage limit, the server out of
-    reach): it can't act until that passes, and a prompt sent meanwhile waits."""
+    """True when the session's last reply is Claude Code's message for an API error that passes with time (a usage
+    limit, the server out of reach): it can't act until then, and a prompt sent meanwhile waits."""
     for path in glob.glob(os.path.join(claude_dir(), "projects", "*", f"{sid}.jsonl")):
         with open(path, "rb") as fh:
-            fh.seek(max(0, os.path.getsize(path) - 65536))
+            fh.seek(max(0, os.path.getsize(path) - 524288))   # as last_reply: one long reply must not hide the last one
             lines = fh.read().splitlines()
         for ln in reversed(lines):
             try:
@@ -859,7 +863,7 @@ def stalled(sid):
             except ValueError:
                 continue
             if d.get("type") == "assistant":
-                return bool(d.get("isApiErrorMessage"))
+                return bool(d.get("isApiErrorMessage")) and bool(PASSES.search(json.dumps(d.get("message", {}).get("content"))))
     return False
 
 
