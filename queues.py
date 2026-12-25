@@ -178,38 +178,44 @@ def screen(machine, pane):
 class Live:
     """Agents of every machine, refreshed in a background thread. The UI only ever reads the last snapshot."""
 
-    def __init__(self, ms):
+    def __init__(self, ms, start=True):
         self.ms, self.agents, self.summary, self.version = ms, [], {}, 0
         self.loaded = False
-        self.names, self.names_at, self.down, self.fails, self.last = {}, {}, {}, {}, {}
+        self.names, self.names_at, self.down, self.fails, self.last, self.ok_at = {}, {}, {}, {}, {}, {}
         self.lock = threading.Lock()
         self.pool, self.reads = ThreadPoolExecutor(8), ThreadPoolExecutor(6)
-        threading.Thread(target=self.run, daemon=True).start()
+        if start:  # the watcher only borrows fetch
+            threading.Thread(target=self.run, daemon=True).start()
+
+    def kept(self, m):
+        """The machine's last list while it fails or is down, for 10 minutes since it last answered (a nightly backup
+        loads the link for minutes; its agents shouldn't blink out and back), then nothing."""
+        return real(self.last.get(m, [])) if time.time() - self.ok_at.get(m, 0) < 600 else []
 
     def fetch(self, m):
         if time.time() - self.down.get(m, 0) < 60:  # an offline machine is retried once a minute, not every round
-            return []
+            return self.kept(m)
         bad = (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired)
         try:
-            ags = real(json.loads(herdr(m, "agent", "list", timeout=8))["result"]["agents"])
-        except bad:  # a loaded link (a backup on either end) is slow, not down: keep its last list for 3 rounds
+            raw = json.loads(herdr(m, "agent", "list", timeout=8))["result"]["agents"]
+        except bad:  # a loaded link (a backup on either end) is slow, not down: 3 failures in a row mark it down
             self.fails[m] = self.fails.get(m, 0) + 1
-            if self.fails[m] < 3:
-                return self.last.get(m, [])
-            self.down[m] = time.time()
-            return []
-        self.fails[m] = 0
+            if self.fails[m] >= 3:
+                self.down[m] = time.time()
+            return self.kept(m)
+        self.fails[m], self.ok_at[m] = 0, time.time()
         if time.time() - self.names_at.get(m, 0) > 30:  # workspace names change rarely: half the calls
+            self.names_at[m] = time.time()  # a failure too: retried on this schedule, not every round
             try:  # a failure keeps the names it had
                 ws = json.loads(herdr(m, "workspace", "list", timeout=8))["result"]["workspaces"]
                 self.names[m] = {w["workspace_id"]: w.get("label") or w["workspace_id"] for w in ws}
-                self.names_at[m] = time.time()
             except bad:
                 pass
+        ags = real(raw)
         for a in ags:
             a["machine"], a["host"] = m, self.ms[m][0]
             a["workspace"] = self.names.get(m, {}).get(a["workspace_id"], a["workspace_id"])
-        self.last[m] = ags
+        self.last[m] = raw  # heading entries too: the watcher orders around them
         return ags
 
     def read(self, key, m, pane):
@@ -2710,7 +2716,7 @@ def unsent_due(seen, rows, now):
 def nag(ms, notify=True):
     """Tell you, on this desk, about agents on any machine left waiting on you. With
     notify False (watch --no-notify) only the inactive marks are kept up."""
-    seen, unsent = {}, {}
+    seen, unsent, lv = {}, {}, Live(ms, start=False)
     while True:
         try:
             state = load()
@@ -2720,15 +2726,11 @@ def nag(ms, notify=True):
         ags, prompts, here, seen_elsewhere, reached = [], [], None, [], {}
         for m in ms:
             try:
-                listed = real(json.loads(herdr(m, "agent", "list", timeout=4))["result"]["agents"])
-                heads_here = [a for a in listed if (a.get("tokens") or {}).get("queues_heading_for")]
-                listed = real(listed)
-                ws = json.loads(herdr(m, "workspace", "list", timeout=4))["result"]["workspaces"]
-                wsn = {w["workspace_id"]: w.get("label") or w["workspace_id"] for w in ws}
-                for a in listed:
-                    a["host"] = ms[m][0]
-                    a["workspace"] = wsn.get(a.get("workspace_id"), a.get("workspace_id"))
-                ids = list(wsn)
+                listed = lv.fetch(m)  # a slow machine keeps its last list, as in the popup
+                if not listed and lv.fails.get(m):
+                    continue
+                heads_here = [a for a in lv.last.get(m, []) if (a.get("tokens") or {}).get("queues_heading_for")]
+                ids = list(lv.names.get(m, {}))
                 listed.sort(key=lambda a: ids.index(a["workspace_id"]) if a.get("workspace_id") in ids else len(ids))
                 reached[ms[m][0]] = (m, listed)
                 if m == "":

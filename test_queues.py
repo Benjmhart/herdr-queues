@@ -549,8 +549,7 @@ q.load, q.herdr = _old
 print("opt-in ok")
 
 # a slow round keeps a machine's last list (a machine under backup load); 3 failures in a row mark it down
-_L = q.Live.__new__(q.Live)
-_L.ms, _L.names, _L.names_at, _L.down, _L.fails, _L.last = {"m": ("box", "box")}, {}, {}, {}, {}, {}
+_L = q.Live({"m": ("box", "box")}, start=False)
 _ok = '{"result":{"agents":[{"pane_id":"w1:p1","workspace_id":"w1","agent":"claude","agent_status":"idle"}],"workspaces":[]}}'
 _old = q.herdr
 q.herdr = lambda m, *a, timeout=5: _ok
@@ -558,7 +557,35 @@ assert [a["pane_id"] for a in _L.fetch("m")] == ["w1:p1"]
 def _slow(m, *a, timeout=5): raise subprocess.TimeoutExpired("herdr", timeout)
 q.herdr = _slow
 assert [a["pane_id"] for a in _L.fetch("m")] == ["w1:p1"] and [a["pane_id"] for a in _L.fetch("m")] == ["w1:p1"]
-assert _L.fetch("m") == [] and "m" in _L.down
+assert [a["pane_id"] for a in _L.fetch("m")] == ["w1:p1"] and "m" in _L.down  # down, its list kept
+_L.ok_at["m"] -= 601
+assert _L.fetch("m") == []   # 10 minutes without an answer: gone
+_L, _calls = q.Live({"m": ("box", "box")}, start=False), []   # a failed workspace list waits its 30 s like a good one
+def _nows(m, *a, timeout=5):
+    _calls.append(a[0])
+    if a[0] == "workspace":
+        raise subprocess.TimeoutExpired("herdr", timeout)
+    return _ok
+q.herdr = _nows
+_L.fetch("m"), _L.fetch("m")
+assert _calls == ["agent", "workspace", "agent"], _calls
+# the watcher keeps a slow machine's agents in the others file too
+_od, _o = tempfile.mkdtemp(), (q.load, q.relayed, q.OTHERS, q.STATE_DIR, q.call, q.time.sleep)
+q.load, q.relayed, q.OTHERS, q.STATE_DIR, q.call = dict, lambda ms: [], os.path.join(_od, "o.json"), _od, lambda *a: None
+_passes = []
+def _sleep(s):
+    _passes.append(s)
+    if len(_passes) == 2:
+        raise StopIteration
+    q.herdr = _slow
+q.herdr = lambda m, *a, timeout=5: _ok
+q.time.sleep = _sleep
+try:
+    q.nag({"m": ("box", "box")}, notify=False)
+except StopIteration:
+    pass
+q.load, q.relayed, q.OTHERS, q.STATE_DIR, q.call, q.time.sleep = _o
+assert [a["pane_id"] for a in _j.load(open(os.path.join(_od, "o.json")))["agents"]] == ["w1:p1"]
 q.herdr = _old
 print("slow machine ok")
 
