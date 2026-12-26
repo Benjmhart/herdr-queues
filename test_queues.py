@@ -73,6 +73,22 @@ ag = [{"pane_id": "p1", "tokens": {"queues_label": "x", "queues_heading": "h"}}]
 rq = lambda tk: ["pane.report_metadata", {"pane_id": "p1", "source": "s", "tokens": tk}]
 assert q.changed([rq({"queues_label": "x", "queues_heading_after": None}), ["agent.view.set", {}]], ag) == [["agent.view.set", {}]]
 assert len(q.changed([rq({"queues_heading": None})], ag)) == 1 and len(q.changed([rq({"queues_label": "y"})], ag)) == 1
+# a label that differs only in the turning spinner's frame is not sent again; the mark or the name still is
+_sp, _ago = {"spinner": True, "mark": "own"}, [{"pane_id": "p1", "tokens": {"queues_label": q.SPIN[3] + " api"}}]
+_n = lambda st, lab: len(q.changed([rq({"queues_label": lab})], _ago, st))
+assert _n(_sp, q.SPIN[0] + " api") == 0 and _n(_sp, q.SPIN[0] + " web") == _n(_sp, "✔ api") == 1
+assert _n({}, q.SPIN[0] + " api") == _n(None, q.SPIN[0] + " api") == 1   # the spinner is off: back to the still mark
+# token reports go out at once (each waits here for the others: one by one would time out), workspace moves in order
+import threading as _th
+_rpc, _bar, _got = q.rpc, _th.Barrier(3), []
+try:
+    q.rpc = lambda m, p: _bar.wait(5) is not None and p["pane_id"]
+    assert q.rpc_all([["pane.report_metadata", {"pane_id": x}] for x in "abc"]) == ["a", "b", "c"]
+    q.rpc = lambda m, p: _got.append((p, _th.current_thread() is _th.main_thread()))
+    q.rpc_all([["workspace.move", n] for n in range(5)]); assert _got == [(n, True) for n in range(5)]
+    assert q.rpc_all([]) == []
+finally:
+    q.rpc = _rpc
 # heading entries (0.22): one list for every machine, sorted by queues_rank; each server shows its own headings
 st3 = {"queues": ["priority", "work"], "members": {}, "sort": "queues", "headings": "queue", "entries": True}
 b1, b2, b3 = A("p1", "a", "idle"), A("p2", "b", "blocked"), A("p3", "c", "idle")

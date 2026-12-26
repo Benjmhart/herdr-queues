@@ -558,17 +558,25 @@ def rpc(method, params, rid="q", timeout=3):
         s.connect(herdr_path())
         s.sendall(line)
         return json.loads(s.makefile().readline())
+def rpc_all(reqs):
+    """Token reports at once: herdr redraws its whole sidebar for each, but once for all that arrive within 16 ms."""
+    if os.name == "nt" or len(reqs) < 2 or any(m not in ("pane.report_metadata", "agent.view.set") for m, _ in reqs):
+        return [rpc(m, p) for m, p in reqs]  # in turn: workspace moves depend on their order
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(min(32, len(reqs))) as ex:
+        return list(ex.map(lambda r: rpc(*r), reqs))
 '''
 exec(RPC)
 CALLS = RPC + r'''
 import sys
-for method, params in json.loads(sys.argv[1]):
-    rpc(method, params)
+rpc_all(json.loads(sys.argv[1]))
 '''
 
 
 def call(target, reqs):
     """[method, params] socket requests on one machine's server: here (target None) or over ssh."""
+    if not reqs:
+        return
     arg = json.dumps(reqs)
     cmd = [sys.executable, "-c", CALLS, arg] if not target else [
         "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", target, "python3 -c " + shlex.quote(CALLS) + " " + shlex.quote(arg)]
@@ -1416,13 +1424,15 @@ def spin_loop():
         time.sleep(1 / rate)
         i += 1
         try:
+            reqs = []
             for a in real(sock("agent.list", {})["result"]["agents"]):
                 lab = (a.get("tokens") or {}).get("queues_label") or ""
                 fr = spin_frames(state)
                 hit = re.compile("|".join(map(re.escape, sorted(fr, key=len, reverse=True))))
                 if a.get("agent_status") == "working" and hit.search(lab):
                     new = hit.sub(fr[i % len(fr)], lab, count=1)
-                    sock("pane.report_metadata", {"pane_id": a["pane_id"], "source": SOURCE, "tokens": {"queues_label": new}})
+                    reqs.append(["pane.report_metadata", {"pane_id": a["pane_id"], "source": SOURCE, "tokens": {"queues_label": new}}])
+            rpc_all(reqs)
         except (OSError, ValueError, KeyError):
             time.sleep(5)  # no server (yet): try again later
 
@@ -1625,12 +1635,20 @@ def refresh(fresh_info=True):
             break
 
 
-def changed(reqs, agents):
+def changed(reqs, agents, state=None):
     """Only the token reports that change something: each one re-renders herdr's sidebar, and resending all of them
-    made a heading click take seconds."""
+    made a heading click take seconds. With the state, a label that differs only in the turning spinner's frame is
+    unchanged: a report always has the first frame, so every pass resent every working agent."""
     now = {a["pane_id"]: a.get("tokens") or {} for a in agents}
+    fr = spin_frames(state) if state and state.get("spinner") and state.get("mark") == "own" else []
+    frame = re.compile("|".join(map(re.escape, sorted(fr, key=len, reverse=True)))) if fr else None
+
+    def same(k, old, new):
+        if k == "queues_label" and frame and old and new:
+            old, new = (frame.sub(lambda _: fr[0], v, count=1) for v in (old, new))
+        return (old or None) == (new or None)
     return [r for r in reqs if r[0] != "pane.report_metadata" or r[1]["pane_id"] not in now
-            or any((now[r[1]["pane_id"]].get(k) or None) != (v or None) for k, v in r[1]["tokens"].items())]
+            or not all(same(k, now[r[1]["pane_id"]].get(k), v) for k, v in r[1]["tokens"].items())]
 
 
 def refresh_once(fresh_info=True):
@@ -1658,7 +1676,7 @@ def refresh_once(fresh_info=True):
                 reqs.append(["pane.report_metadata", {"pane_id": a["pane_id"], "source": INFO, "tokens": t}])
                 a["tokens"] = {**(a.get("tokens") or {}), **t}
         state = load()  # read again: a heading click while this run read transcripts was undone
-        call(None, changed(reqs + hiding(state, listed), before))
+        call(None, changed(reqs + hiding(state, listed), before, state))
         entries_sync(state, listed)
 
 
@@ -2749,7 +2767,7 @@ def nag(ms, notify=True):
                             apply_order(m, ms[m][1], order + [w for w in ids if w in hw])
                             listed.sort(key=lambda a: order.index(a["workspace_id"]) if a.get("workspace_id") in order else len(order))
                     if not newer(state, ms[m][0]):
-                        call(ms[m][1], changed(hiding(state, listed, ms[m][0]), listed))
+                        call(ms[m][1], changed(hiding(state, listed, ms[m][0]), listed, state))
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                     pass
                 for a in listed:
