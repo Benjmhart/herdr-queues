@@ -82,7 +82,7 @@ assert _n({}, q.SPIN[0] + " api") == _n(None, q.SPIN[0] + " api") == 1   # the s
 import threading as _th
 _rpc, _bar, _got = q.rpc, _th.Barrier(3), []
 try:
-    q.rpc = lambda m, p: _bar.wait(5) is not None and p["pane_id"]
+    q.rpc = lambda m, p: (os.name == "nt" or _bar.wait(5) is not None) and p["pane_id"]   # Windows' pipe: in turn
     assert q.rpc_all([["pane.report_metadata", {"pane_id": x}] for x in "abc"]) == ["a", "b", "c"]
     q.rpc = lambda m, p: _got.append((p, _th.current_thread() is _th.main_thread()))
     q.rpc_all([["workspace.move", n] for n in range(5)]); assert _got == [(n, True) for n in range(5)]
