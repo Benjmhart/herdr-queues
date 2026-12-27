@@ -471,6 +471,10 @@ def rename(state, old, new):
     state["members"] = {k: new if q == old else q for k, q in state["members"].items()}
     if old in state.get("rank", {}):
         state["rank"][new] = state["rank"].pop(old)
+    for look in ("icons", "colors"):
+        if old in state.get(look, {}):
+            state[look][new] = state[look].pop(old)
+    state["collapsed"] = sorted(new if x == old else x for x in state.get("collapsed", []))
 
 
 def delete(state, name):
@@ -961,11 +965,12 @@ RULE = re.compile(r"^\s*─")
 
 def draft(pane, machine=None):
     """A prompt typed into the agent's box and not sent: the text between the box's two rules, Claude
-    Code's dim (SGR 2) suggestion dropped, the ❯ mark and blanks stripped."""
+    Code's dim (SGR 2) suggestion dropped, the ❯ mark and blanks stripped. None when the screen can't be read:
+    unknown, so nothing may be typed there."""
     try:
         ansi = herdr(machine, "agent", "read", pane, "--source", "visible", "--ansi", timeout=4)
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        return False
+        return None
     lines = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", re.sub(r"\x1b\[2m[^\x1b\n]*", "", ln)) for ln in ansi.split("\n")]
     r = [i for i, ln in enumerate(lines) if RULE.match(ln)]
     if len(r) < 2:
@@ -1102,7 +1107,7 @@ def name_sync(ags, wait=600):
                 time.time() - RENAMED.get(p, 0) < wait or not a.get("workspace_id") in wsn:
             continue
         want = sidebar_name(state, a, wsn[a["workspace_id"]])
-        if session_name(None, p) == want or draft(p):
+        if session_name(None, p) == want or draft(p) is not False:
             continue
         RENAMED[p] = time.time()
         herdr(None, "pane", "send-text", p, "/rename " + want)
@@ -1123,9 +1128,11 @@ def submit(machine, pane, text):
     herdr(machine, "agent", "prompt", pane, text, timeout=10)
     for _ in range(3):
         time.sleep(1)
-        if not draft(pane, machine):
+        d = draft(pane, machine)
+        if d is False:
             return
-        herdr(machine, "agent", "send-keys", pane, "alt+enter")
+        if d:
+            herdr(machine, "agent", "send-keys", pane, "alt+enter")
 
 
 def park(state, a):
@@ -1133,8 +1140,10 @@ def park(state, a):
     sid = sid_of(a)
     if a.get("agent") != "claude" or not sid:
         return "inactive (only a Claude session can be parked)"
-    if draft(a["pane_id"], a["machine"]):  # the ask would join your unsent text and send it
-        return "inactive, not parked: its box holds a draft (send or clear it, then i twice)"
+    d = draft(a["pane_id"], a["machine"])
+    if d is not False:  # the ask would join your unsent text and send it
+        return ("inactive, not parked: " + ("its box holds a draft (send or clear it, then i twice)" if d else
+                                            "its screen couldn't be read (i twice tries again)"))
     submit(a["machine"], a["pane_id"], PARK_ASK)
     state.setdefault("parked", {})["s:" + sid] = {
         "host": a.get("host") or HOST, "sid": sid, "cwd": a.get("foreground_cwd") or a.get("cwd"),
@@ -1241,7 +1250,7 @@ def park_pass(state, reached, now=None):
         if a is None and r.get("pane") not in {x["pane_id"] for x in agents}:
             r["phase"], r["parked_at"], ch = "parked", now, True
         elif (a and a.get("agent_status") in ("idle", "done") and now - r.get("exit_at", 0) > PARK_EXIT_AGAIN
-              and not draft(a["pane_id"], m)
+              and draft(a["pane_id"], m) is False
               and (park_ready(last_reply(r["sid"])) if m == "" else screen_ready(m, a["pane_id"]))):
             try:
                 submit(m, a["pane_id"], "/exit")
@@ -1259,11 +1268,12 @@ TRANSCRIPT = {}  # session id -> its transcript's path: globbing every project f
 def transcript_age(sid, now=None):
     """Seconds since the session's transcript last changed, None without one here."""
     for _ in range(2):
-        p = TRANSCRIPT.get(sid)
-        if p is None:
-            p = TRANSCRIPT[sid] = next(iter(glob.glob(os.path.join(claude_dir(), "projects", "*", f"{sid}.jsonl"))), "")
+        p = TRANSCRIPT.get(sid) or next(iter(glob.glob(os.path.join(claude_dir(), "projects", "*", f"{sid}.jsonl"))), None)
+        if not p:
+            return None   # not remembered: a session has no transcript before its first message
+        TRANSCRIPT[sid] = p
         try:
-            return (now or time.time()) - os.path.getmtime(p) if p else None
+            return (now or time.time()) - os.path.getmtime(p)
         except OSError:
             TRANSCRIPT.pop(sid)  # moved or deleted: look again once
     return None
@@ -1281,7 +1291,7 @@ def suggest_changes(state, here, now=None):
     reqs = []
     for a in here:
         sid = sid_of(a)
-        on = a.get("agent") == "claude" and sid and suggest_park(state, a, transcript_age(sid, now))
+        on = state.get("suggest_park") and a.get("agent") == "claude" and sid and suggest_park(state, a, transcript_age(sid, now))
         reqs.append(["pane.report_metadata", {"pane_id": a["pane_id"], "source": INFO,
                                               "tokens": {"queues_park": "1" if on else None}}])
     return reqs
@@ -1415,7 +1425,7 @@ def spin_loop():
             m = os.stat(STATE).st_mtime
             if m != seen:
                 state, seen = load(), m
-        except OSError:
+        except (OSError, RuntimeError):  # unreadable for a second: the last one read
             pass
         rate = spin_rate(state)
         if not (state.get("spinner") and state.get("mark") == "own" and rate > 0):
@@ -2417,9 +2427,10 @@ def follow(label, ms):
                     pass
                 continue
             f = ln.split()
-            if len(f) == 2 and f[0] in by_host and PANE.match(f[1]) and at_desk(shown_by):
+            if len(f) == 2 and f[0] in by_host and PANE.match(f[1]):
                 try:
-                    jump(by_host[f[0]], f[1], ms, shown_by)
+                    if at_desk(shown_by):
+                        jump(by_host[f[0]], f[1], ms, shown_by)
                 except (RuntimeError, OSError, subprocess.TimeoutExpired, KeyError):
                     pass
         p.wait()
@@ -2594,7 +2605,10 @@ def draft_changes(agents):
     for a in agents:
         if a.get("agent") != "claude" or a.get("agent_status") not in ("done", "idle"):
             continue
-        now = "1" if draft(a["pane_id"]) else None
+        d = draft(a["pane_id"])
+        if d is None:   # unread: the mark stays as it was
+            continue
+        now = "1" if d else None
         if now != (a.get("tokens") or {}).get("queues_draft"):
             ch.append(["pane.report_metadata", {"pane_id": a["pane_id"], "source": INFO, "tokens": {"queues_draft": now}}])
     return ch
@@ -2789,11 +2803,16 @@ def nag(ms, remind=True):
             with open(OTHERS + ".tmp", "w") as fh:
                 json.dump({"at": time.time(), "agents": seen_elsewhere + relayed(ms)}, fh)
             os.replace(OTHERS + ".tmp", OTHERS)
+            state = load()  # again: reading every waiting agent's screen took seconds, and a click meanwhile was undone
             if here is not None:
                 entries_sync(state, here)
                 call(None, changed(suggest_changes(state, here), here))
-            if park_pass(state, reached):
-                save(state)
+            state = load()
+            if park_pass(state, reached):   # seconds of typing: only its own records go into the queues as they are now
+                new = load()
+                for k in set(new.get("parked") or {}) & set(state["parked"]):   # one cancelled meanwhile stays cancelled
+                    new["parked"][k] = state["parked"][k]
+                save(new)
         except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
             pass
         now = time.time()
@@ -3357,6 +3376,8 @@ def ui(scr):
             save(state)
             msg = (("inactive: hidden from herdr's sidebar" if on else "active: back in herdr's sidebar")
                    if retoken(state, agents, a, ms) else LATER) + note
+        elif c in ("J", "K") and query is not None:  # ▲▼ clicked in a search: its rows are in no queue's order
+            continue
         elif c in ("J", "K") and q:
             sel = move(state, agents, qs[cur], q[sel], 1 if c == "J" else -1, everyone)
             save(state)

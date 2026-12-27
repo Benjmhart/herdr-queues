@@ -646,3 +646,44 @@ with open(os.path.join(_cc, "projects", "p", "s9.jsonl"), "a") as fh:
 assert not q.stalled("s9")
 os.environ.pop("CLAUDE_CONFIG_DIR") if _old_cc is None else os.environ.update(CLAUDE_CONFIG_DIR=_old_cc)
 print("stalled ok")
+
+# review 2026-12-27: code no test ran
+_st = {"queues": ["a", "b"], "members": {}, "icons": {"a": "🔥"}, "colors": {"a": "red"}, "collapsed": ["a"], "rank": {"a": ["k"]}}
+q.rename(_st, "a", "z")   # the queue's look goes with its name
+assert _st["icons"] == {"z": "🔥"} and _st["colors"] == {"z": "red"} and _st["collapsed"] == ["z"] and _st["rank"] == {"z": ["k"]}, _st
+_old_cc, os.environ["CLAUDE_CONFIG_DIR"] = os.environ.get("CLAUDE_CONFIG_DIR"), _cc
+assert q.transcript_age("s7") is None   # seen before its first message: looked for again later
+open(os.path.join(_cc, "projects", "p", "s7.jsonl"), "w").close()
+assert q.transcript_age("s7") is not None
+os.environ.pop("CLAUDE_CONFIG_DIR") if _old_cc is None else os.environ.update(CLAUDE_CONFIG_DIR=_old_cc)
+# a box that couldn't be read is unknown, not empty: nothing is typed into it
+_o, _sent = (q.herdr, q.submit, q.last_reply), []
+_ag = {"pane_id": "w1:p1", "machine": "", "agent": "claude", "agent_status": "idle", "agent_session": {"value": "S1"}, "tokens": {"queues_draft": "1"}}
+_pk = lambda: {"parked": {"s:S1": {"host": q.HOST, "sid": "S1", "pane": "w1:p1", "phase": "asked"}}}
+q.herdr, q.submit, q.last_reply = _slow, lambda *a: _sent.append(a), lambda sid: "PARK-READY"
+try:
+    assert q.draft("w1:p1") is None and "not parked" in q.park({}, _ag) and not q.draft_changes([_ag])
+    assert not q.park_pass(_pk(), {q.HOST: ("", [_ag])}) and not _sent, _sent
+finally:
+    q.herdr, q.submit, q.last_reply = _o
+# the watcher's parking pass: a change made while it ran (a collapse, a parking cancelled) is kept, not saved over
+_disk = dict(_pk(), queues=["work"], members={}, collapsed=[])
+_disk["parked"]["s:S2"] = dict(_disk["parked"]["s:S1"], sid="S2")
+_o = (q.load, q.save, q.park_pass, q.entries_sync, q.relayed, q.OTHERS, q.STATE_DIR, q.call, q.time.sleep, q.herdr)
+def _pass(state, reached):
+    for r in state["parked"].values():
+        r["phase"] = "parked"
+    _disk["collapsed"] = ["work"]; del _disk["parked"]["s:S2"]   # yours, meanwhile
+    return True
+def _stop(s):
+    raise StopIteration
+q.load, q.save, q.park_pass, q.entries_sync = lambda: json.loads(json.dumps(_disk)), lambda s: (_disk.clear(), _disk.update(s)), _pass, lambda *a: None
+q.relayed, q.OTHERS, q.STATE_DIR, q.call, q.time.sleep, q.herdr = lambda ms: [], os.path.join(_od, "o3.json"), _od, lambda *a: None, _stop, lambda *a, **k: '{"result": {"agents": [], "workspaces": []}}'
+try:
+    q.nag({"": (q.HOST, None)}, remind=False)
+except StopIteration:
+    pass
+finally:
+    q.load, q.save, q.park_pass, q.entries_sync, q.relayed, q.OTHERS, q.STATE_DIR, q.call, q.time.sleep, q.herdr = _o
+assert _disk["collapsed"] == ["work"] and list(_disk["parked"]) == ["s:S1"] and _disk["parked"]["s:S1"]["phase"] == "parked", _disk
+print("review 12-27 ok")
