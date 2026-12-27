@@ -2731,9 +2731,9 @@ def unsent_due(seen, rows, now):
     return due
 
 
-def nag(ms, notify=True):
+def nag(ms, remind=True):
     """Tell you, on this desk, about agents on any machine left waiting on you. With
-    notify False (watch --no-notify) only the inactive marks are kept up."""
+    remind False (watch --no-notify) only the inactive marks are kept up."""
     seen, unsent, lv = {}, {}, Live(ms, start=False)
     while True:
         try:
@@ -2771,16 +2771,16 @@ def nag(ms, notify=True):
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                     pass
                 for a in listed:
-                    if not notify or inactive(state, a) or quiet(state, a) or (a.get("tokens") or {}).get("queues_stalled"):
+                    if not remind or inactive(state, a) or quiet(state, a) or (a.get("tokens") or {}).get("queues_stalled"):
                         # put aside on purpose, or stalled on a usage limit or API error: no reminders
                         continue
                     name = f"{ms[m][0]} {a.get('terminal_title_stripped') or a['pane_id']}"
                     ags.append(((m, a["pane_id"]), a.get("agent_status"), name))
-                    if a.get("agent_status") in ("idle", "done"):
+                    if a.get("agent_status") in ("idle", "done") and not lv.fails.get(m):   # not answering: 4 s for each agent
                         try:
                             scr = herdr(m, "agent", "read", a["pane_id"], "--source", "visible", "--ansi", timeout=4)
                         except (RuntimeError, OSError, subprocess.TimeoutExpired):
-                            scr = ""
+                            continue   # unknown, not empty: an unsent reply keeps its clock, and is told once
                         prompts.append(((m, a["pane_id"]), typed(scr), name))
             except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
                 pass

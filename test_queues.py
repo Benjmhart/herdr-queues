@@ -597,11 +597,34 @@ def _sleep(s):
 q.herdr = lambda m, *a, timeout=5: _ok
 q.time.sleep = _sleep
 try:
-    q.nag({"m": ("box", "box")}, notify=False)
+    q.nag({"m": ("box", "box")}, remind=False)
 except StopIteration:
     pass
 q.load, q.relayed, q.OTHERS, q.STATE_DIR, q.call, q.time.sleep = _o
 assert [a["pane_id"] for a in _j.load(open(os.path.join(_od, "o.json")))["agents"]] == ["w1:p1"]
+# the first reminder due ended the watcher's pass for good (0.9.0 to 0.57.4: its flag hid notify()); an unsent reply on a machine that stops answering: told once, its screen not read meanwhile; one failed read is not an empty box
+_o, _t, _reads, _told, _n = (q.load, q.relayed, q.OTHERS, q.STATE_DIR, q.call, q.time.sleep, q.time.time, q.notify), [1e6], [], [], [0]
+q.load, q.relayed, q.OTHERS, q.STATE_DIR, q.call = (lambda: {"queues": ["work"], "members": {}, "sort": "manual"}), lambda ms: [], os.path.join(_od, "o2.json"), _od, lambda *a: None
+def _box(m, *a, timeout=5):   # passes 7 and 8: the machine is slow; pass 9: only the read fails
+    if a[:2] == ("agent", "read"):
+        _reads.append(_n[0])
+        if _n[0] == 9:
+            _slow(m)
+        return "❯\u00a0my reply"
+    return _slow(m) if _n[0] in (7, 8) else _ok
+def _tick(s):
+    _t[0] += 60; _n[0] += 1
+    if _n[0] == 20:
+        raise StopIteration
+q.herdr, q.time.sleep, q.time.time, q.notify = _box, _tick, lambda: _t[0], _told.append
+try:
+    q.nag({"m": ("box", "box")})
+except StopIteration:
+    pass
+finally:
+    q.load, q.relayed, q.OTHERS, q.STATE_DIR, q.call, q.time.sleep, q.time.time, q.notify = _o
+assert _n[0] == 20 and len(_told) == 1 and "my reply" in _told[0], _told
+assert 7 not in _reads and 8 not in _reads and 9 in _reads and 10 in _reads, _reads
 q.herdr = _old
 print("slow machine ok")
 
