@@ -370,6 +370,7 @@ if not q.WIN:
     assert os.path.exists(x + "/s/herdr/plugins/benjmhart.queues/relay/pc.json")
     lk = subprocess.Popen(["sh", "-c", "python3 -u -c " + q.shlex.quote(q.LINK) + f' "{q.REMOTE_REQUESTS}"'],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    assert lk.stdout.readline() == 'state {"saved":1}\n'  # first the queues there: saved while the link was down
     q.time.sleep(0.5)
     open(x + "/s/herdr/plugins/benjmhart.queues/jump", "a").write("pc w1:p1\n")
     assert lk.stdout.readline() == "pc w1:p1\n"  # one ssh carries the jump requests too
@@ -572,6 +573,28 @@ try:
 finally:
     q.STATE = _st
 print("future stamp ok")
+# 0.57.8: every save reaches the watcher, however long the state is (past 64 KiB each was wiped before it was read)
+_sd, _rq = q.STATE_DIR, q.REQUESTS
+q.STATE_DIR = tempfile.mkdtemp(); q.REQUESTS = os.path.join(q.STATE_DIR, "jump")
+_of = open(os.path.join(q.STATE_DIR, "out"), "w+")   # a file: a pipe nobody reads fills up and stops the reader
+_tl = subprocess.Popen([sys.executable, "-u", "-c", q.TAIL, q.REQUESTS], stdout=_of)
+try:
+    while not os.path.exists(q.REQUESTS):
+        q.time.sleep(0.1)
+    q.time.sleep(0.5)
+    _sent = [f"70000-{i}-" for i in range(20)]
+    for _s in _sent:
+        q.request("state", _s + "x" * 70000)
+        q.time.sleep(0.3)
+    assert os.path.getsize(q.REQUESTS) < 18 * 70000   # and it is still emptied
+    q.time.sleep(1)
+finally:
+    _tl.kill(); _tl.wait(); q.STATE_DIR, q.REQUESTS = _sd, _rq
+_of.seek(0)
+_got = [l.split()[1].rstrip("x") for l in _of]
+_of.close()
+assert _got == _sent, (len(_got), len(_sent))
+print("request channel ok")
 # 0.57.7: a lane whose keys were lost comes back from the session's name; one taken away does not
 _a = {"pane_id": "p1", "agent": "claude", "agent_status": "idle", "workspace_id": "w", "host": "desk",
       "terminal_id": "T9", "agent_session": {"value": "S9"}, "tokens": {"machine_icon": "🐺"}}

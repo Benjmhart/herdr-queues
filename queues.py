@@ -342,7 +342,7 @@ def load():
 # Without it the last writer won: a watcher starting pushes its own copy to every machine, and watchers restarted
 # together went out in a race; a popup left open saved what it read when it opened.
 # A stamp from the future (a machine whose clock ran ahead) is stored as now, and one already stored counts as none:
-# it refuses every save, silently, until that time comes (46 hours of new sessions' lanes and queues, 2026-12-26 to 28).
+# it would refuse every save, silently, until that time comes.
 KEEP_NEWEST = r'''
 import json, os, sys, time
 p = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), sys.argv[1])
@@ -2319,13 +2319,17 @@ def jump(machine, pane, ms=None, shown_by=None):
 def request(*fields):
     """One line to the watcher: "<host> <pane>" (jump) or "state <json>" (the queues changed)."""
     os.makedirs(STATE_DIR, exist_ok=True)
-    with open(REQUESTS, "a") as f:
-        f.write(" ".join(fields) + "\n")
+    line = " ".join(fields) + "\n"
     try:
-        if os.path.getsize(REQUESTS) > 64 * 1024:  # tail -F follows truncation
+        # Emptied before a line, never after it: past 64 KiB the state itself was wiped before the watcher read it, so
+        # no save here reached the other machines, and their next one replaced it (2026-12-26 to 28). And only when far
+        # longer than the line: TAIL sees the emptying by the file being shorter than what it has read.
+        if os.path.getsize(REQUESTS) > max(64 * 1024, 16 * len(line)):
             open(REQUESTS, "w").close()
     except OSError:
         pass
+    with open(REQUESTS, "a") as f:
+        f.write(line)
 
 
 def cli_agent(pane):
@@ -2349,13 +2353,19 @@ def die_with_parent():
 CHILD = {} if WIN else {"preexec_fn": die_with_parent}  # Windows takes no preexec_fn
 
 # `tail -n0 -F FILE` in Python, so the watcher follows this machine's requests on Windows too (no sh, no tail there).
+# First the queues as they are there: what was saved while the link was down went to nobody.
 TAIL = r'''
-import os, sys, time
+import json, os, sys, time
 p = sys.argv[1]
 os.makedirs(os.path.dirname(p), exist_ok=True)
 open(p, "a").close()
 f, buf = open(p), ""
 f.seek(0, 2)
+try:
+    s = json.load(open(os.path.join(os.path.dirname(p), "queues.json")))
+    print("state " + json.dumps(s, separators=(",", ":"), sort_keys=True), flush=True)
+except (OSError, ValueError):
+    pass
 while True:
     chunk = f.read()
     if chunk:
@@ -2654,7 +2664,6 @@ def watch(notify=True):
     if not file_lock(lock, wait=False):  # one watcher per user: two would type into the window together
         sys.exit("herdr-queues: a watcher is already running")
     ms = machines(learn=True)
-    publish_version()
     unlink_ssh_leftovers()   # what killed calls left before 0.52.2, and any other herdr client's
     if os.path.exists(STATE):  # this desk's queues are the master copy: every machine starts from them
         threading.Thread(target=push, args=(load(), ms, ""), daemon=True).start()
@@ -2666,6 +2675,10 @@ def watch(notify=True):
     threading.Thread(target=perm_watch, daemon=True).start()
     while True:
         time.sleep(60)
+        try:   # not at the start: it stamps this copy newest, before newer ones have come in over the links
+            publish_version()
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            pass   # next minute
         follow_install(lock)
 
 
