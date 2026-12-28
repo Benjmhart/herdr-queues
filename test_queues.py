@@ -364,7 +364,7 @@ if not q.WIN:
     x = tempfile.mkdtemp(); env = dict(os.environ, XDG_STATE_HOME=x + "/s", XDG_CONFIG_HOME=x + "/c")
     subprocess.run(["sh", "-c", "python3 -c " + q.shlex.quote(q.KEEP_NEWEST) + " " + q.shlex.quote(q.REMOTE_STATE)],
                    input='{"saved": 1}', text=True, env=env, check=True)
-    assert open(x + "/s/herdr/plugins/benjmhart.queues/queues.json").read() == '{"saved": 1}'
+    assert open(x + "/s/herdr/plugins/benjmhart.queues/queues.json").read() == '{\n "saved": 1\n}'
     subprocess.run(["sh", "-c", "python3 -u -c " + q.shlex.quote(q.LINK) + f' "{q.REMOTE_REQUESTS}"'],
                    input='{"host": "pc", "agents": []}\n', text=True, env=env, check=True, timeout=10)  # ends at stdin EOF
     assert os.path.exists(x + "/s/herdr/plugins/benjmhart.queues/relay/pc.json")
@@ -554,6 +554,47 @@ for _n, _d in {"1": {"sessionId": "old", "parkedJobId": "j1"}, "2": {"sessionId"
 assert q.live_sid("old", _sd) == "new" and q.live_sid("new", _sd) == "new" and q.live_sid("other", _sd) == "other"
 assert q.live_sid("loop", _sd) in ("x", "y") and q.live_sid(None, _sd) is None  # a cycle ends
 print("live sid ok")
+# 0.57.7: a stamp from the future (another machine's clock) must not refuse every later save; an older copy still loses
+_st, q.STATE = q.STATE, os.path.join(tempfile.mkdtemp(), "queues.json")
+try:
+    now = q.time.time()
+    _rd = lambda: q.json.load(open(q.STATE))
+    with open(q.STATE, "w") as fh:
+        q.json.dump({"queues": [], "members": {}, "saved": now + 160000}, fh)   # stored by an earlier version
+    q.write({"queues": ["b"], "members": {}, "saved": now})
+    assert _rd()["queues"] == ["b"]
+    q.write({"queues": ["c"], "members": {}, "saved": now + 160000})           # arriving now
+    assert _rd()["queues"] == ["c"] and _rd()["saved"] <= q.time.time()
+    q.write({"queues": ["d"], "members": {}, "saved": q.time.time()})
+    assert _rd()["queues"] == ["d"]
+    q.write({"queues": ["old"], "members": {}, "saved": now - 60})
+    assert _rd()["queues"] == ["d"]
+finally:
+    q.STATE = _st
+print("future stamp ok")
+# 0.57.7: a lane whose keys were lost comes back from the session's name; one taken away does not
+_a = {"pane_id": "p1", "agent": "claude", "agent_status": "idle", "workspace_id": "w", "host": "desk",
+      "terminal_id": "T9", "agent_session": {"value": "S9"}, "tokens": {"machine_icon": "🐺"}}
+_s = {"queues": [], "members": {}, "names": True, "lanes": {"s:gone": "AR"}}
+_old = q.load, q.save, q.herdr, q.session_name, q.draft
+typed_ = []
+q.load, q.save, q.draft = (lambda: _s), (lambda s: None), (lambda p, m=None: False)
+q.session_name = lambda m, p: "[AR] repo 🐺"
+def _h(m, *args, **kw):
+    if args[:2] == ("workspace", "list"):
+        return '{"result": {"workspaces": [{"workspace_id": "w", "label": "repo"}]}}'
+    typed_.append(args)
+q.herdr = _h
+try:
+    assert q.name_sync([_a]) == [] and not typed_ and q.lane(_s, _a) == "AR"
+    q.set_lane(_s, _a, "")                                     # taken away by hand: the name follows
+    assert q.lane(_s, _a) == "" and q.named_lane(_s, _a, "[AR] repo 🐺", "repo 🐺") == ""
+    _c = dict(_a, agent_session={"value": "S10"}); q.relearn(_s, _c)   # and stays away after /clear
+    assert "s:S10" in _s["lanes"] and q.lane(_s, _c) == ""
+    assert q.named_lane({}, _a, "[x] something else", "repo 🐺") == ""   # a name of its own
+finally:
+    q.load, q.save, q.herdr, q.session_name, q.draft = _old
+print("lost lane ok")
 # opt-in settings: session renaming off unless `names on` (name_sync then never asks herdr); the context window
 _s = {}
 assert q.setting(_s, "names", ["on"]) is None and _s["names"] and q.setting(_s, "context-window", ["1000000"]) is None

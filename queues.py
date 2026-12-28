@@ -341,18 +341,21 @@ def load():
 # Every copy carries the time it was saved, and no copy is replaced by an older one (J/K order was lost).
 # Without it the last writer won: a watcher starting pushes its own copy to every machine, and watchers restarted
 # together went out in a race; a popup left open saved what it read when it opened.
+# A stamp from the future (a machine whose clock ran ahead) is stored as now, and one already stored counts as none:
+# it refuses every save, silently, until that time comes (46 hours of new sessions' lanes and queues, 2026-12-26 to 28).
 KEEP_NEWEST = r'''
-import json, os, sys
+import json, os, sys, time
 p = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), sys.argv[1])
-new = sys.stdin.read()
+new, now = json.load(sys.stdin), time.time()
+new["saved"] = min(new.get("saved", 0), now)
 try:
     old = json.load(open(p)).get("saved", 0)
 except (OSError, ValueError, AttributeError):
     old = 0
-if json.loads(new).get("saved", 0) >= old:
+if new["saved"] >= old or old > now:
     os.makedirs(os.path.dirname(p), exist_ok=True)
     tmp = p + ".%d.tmp" % os.getpid()  # one name per writer: a shared one let two writers swap in a half-written file
-    open(tmp, "w").write(new)
+    open(tmp, "w").write(json.dumps(new, indent=1, sort_keys=True))
     os.replace(tmp, p)
 '''
 
@@ -419,8 +422,8 @@ def relearn(state, a):
         have = state.get(name) or []
         if any(k in have for k in ks) and not all(k in have for k in ks):
             state[name], new = sorted(set(have) | set(ks)), True
-    ln = lane(state, a)
-    if ln and not all(k in state["lanes"] for k in ks):
+    ln = next((state["lanes"][k] for k in ks if k in state.get("lanes", {})), None)   # "": taken away, kept too
+    if ln is not None and not all(k in state["lanes"] for k in ks):
         state["lanes"].update({k: ln for k in ks})
         new = True
     for order in state.get("rank", {}).values():   # next to the key found, so the position is unchanged
@@ -723,8 +726,17 @@ def lane(state, agent):
 
 
 def set_lane(state, agent, name):
-    ls = {k: v for k, v in state.get("lanes", {}).items() if k not in keys(agent)}
-    state["lanes"] = dict(ls, **{k: name for k in keys(agent)}) if name else ls
+    """No name is kept as "": a lane you took away differs from one whose keys were lost (named_lane)."""
+    state["lanes"] = dict(state.get("lanes", {}), **{k: name or "" for k in keys(agent)})
+
+
+def named_lane(state, a, name, want):
+    """The lane in the session's name ("[urgent] repo") when none was ever recorded for its keys: the keys were lost,
+    not the lane (name_sync stripped two, 2026-12-28). want: its name without a lane. "" if there is none."""
+    if any(k in state.get("lanes", {}) for k in keys(a)):
+        return ""
+    m = re.fullmatch(r"\[([^\]]+)\] (.+)", name or "")
+    return m[1] if m and m[2] == want else ""
 
 
 # Sidebar token (alert status, queue name, workspace name, machine name). Every agent's pane
@@ -1107,7 +1119,14 @@ def name_sync(ags, wait=600):
                 time.time() - RENAMED.get(p, 0) < wait or not a.get("workspace_id") in wsn:
             continue
         want = sidebar_name(state, a, wsn[a["workspace_id"]])
-        if session_name(None, p) == want or draft(p) is not False:
+        have = session_name(None, p)
+        ln = named_lane(state, a, have, want)
+        if ln:
+            state = load()
+            set_lane(state, a, ln)
+            save(state)
+            continue
+        if have == want or draft(p) is not False:
             continue
         RENAMED[p] = time.time()
         herdr(None, "pane", "send-text", p, "/rename " + want)
