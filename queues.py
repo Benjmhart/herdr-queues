@@ -328,34 +328,106 @@ def load():
                     s = json.load(f)
                 if "streams" in s:  # herdr-streams' file
                     s = {"queues": s["streams"], "members": s["members"]}
-                return s
+                return State(s)
             except FileNotFoundError:
                 break
             except ValueError:
                 time.sleep(0.1)
         else:
             raise RuntimeError("unreadable state: " + path)
-    return {"queues": ["personal", "work"], "members": {}}
+    return State({"queues": ["personal", "work"], "members": {}})
 
 
-# Every copy carries the time it was saved, and no copy is replaced by an older one (J/K order was lost).
-# Without it the last writer won: a watcher starting pushes its own copy to every machine, and watchers restarted
-# together went out in a race; a popup left open saved what it read when it opened.
-# A stamp from the future (a machine whose clock ran ahead) is stored as now, and one already stored counts as none:
-# it would refuse every save, silently, until that time comes.
-KEEP_NEWEST = r'''
+class State(dict):
+    """The state, and how it was when loaded: save() stamps only what this copy changed since."""
+    def __init__(self, s):
+        super().__init__(s)
+        self.base = json.dumps(s)
+
+
+# Two machines' copies are merged entry by entry: state["at"][field][key] is when that entry last changed (gone ones
+# too, so a removal isn't undone), and the later change of each wins. Until 0.58 the newest copy replaced the whole
+# state: what the other machine had changed since was lost. Entries without a time (saved by an older version) go by
+# whose copy is newer, as before; but one that only one copy knows is kept.
+# A field that is a dict merges by key, a flag's list by agent, anything else (the queue names, a setting) as one.
+# Runs here and, sent over ssh, on machines with any version or none.
+MERGE = r'''
 import json, os, sys, time
+AGENT_LISTS = ("inactive", "quiet", "revisit", "pin", "collapsed")
+KEPT = 30 * 86400
+def leaves(s):
+    out = {}
+    for f, v in s.items():
+        if f in ("saved", "at"):
+            continue
+        if isinstance(v, dict):
+            out.update({(f, k): x for k, x in v.items()})
+        elif f in AGENT_LISTS and isinstance(v, list):
+            out.update({(f, k): True for k in v})
+        else:
+            out[f, ""] = v
+    return out
+def stamp(s, base, now):
+    a, b, at = leaves(base), leaves(s), s.setdefault("at", {})
+    for f, k in set(a) | set(b):
+        if ((f, k) in a) != ((f, k) in b) or a.get((f, k)) != b.get((f, k)):
+            at.setdefault(f, {})[k] = round(now, 3)
+def merge(x, y, now):
+    """x and y as one; x's side where the times are equal."""
+    a, b = leaves(x), leaves(y)
+    def when(s, have, f, k):
+        t = s.get("at", {}).get(f, {}).get(k, 0)
+        return min(t, now) or (0 if (f, k) in have else -1)
+    out = {f: {} if isinstance(v, dict) else [] for s in (y, x) for f, v in s.items()
+           if f != "at" and (isinstance(v, dict) or f in AGENT_LISTS and isinstance(v, list))}
+    at, stamped = {}, {(f, k) for s in (x, y) for f, ks in s.get("at", {}).items() for k in ks}
+    for f, k in [*a, *(q for q in b if q not in a), *(q for q in stamped if q not in a and q not in b)]:
+        ta, tb = when(x, a, f, k), when(y, b, f, k)
+        t, src = (ta, a) if ta >= tb else (tb, b)
+        if t > now - KEPT:   # older ones count as none: every machine has seen them
+            at.setdefault(f, {})[k] = t
+        if (f, k) in src:
+            if isinstance(out.get(f), list):
+                out[f].append(k)
+            elif isinstance(out.get(f), dict):
+                out[f][k] = src[f, k]
+            else:
+                out[f] = src[f, k]
+    out["saved"] = max(min(s.get("saved", 0), now) for s in (x, y))
+    if at:
+        out["at"] = at
+    return out
+'''
+exec(MERGE)   # leaves, stamp and merge, for this file too
+
+# A copy's "saved" from the future (a machine whose clock ran ahead) counts as now: it would win until that time comes.
+KEEP_NEWEST = MERGE + r'''
 p = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), sys.argv[1])
-new, now = json.load(sys.stdin), time.time()
-new["saved"] = min(new.get("saved", 0), now)
+new = json.load(sys.stdin)
+os.makedirs(os.path.dirname(p), exist_ok=True)
+lock = open(os.path.join(os.path.dirname(p), "save.lock"), "w")   # read, merge, write: one writer at a time
 try:
-    old = json.load(open(p)).get("saved", 0)
-except (OSError, ValueError, AttributeError):
-    old = 0
-if new["saved"] >= old or old > now:
-    os.makedirs(os.path.dirname(p), exist_ok=True)
+    import fcntl
+    fcntl.flock(lock, fcntl.LOCK_EX)
+except ImportError:
+    pass   # ponytail: Windows writes unlocked, as before; msvcrt.locking if two writers there ever meet
+now = time.time()
+try:
+    old = json.load(open(p))
+    old = old if isinstance(old, dict) and isinstance(old.get("queues"), list) else None
+except (OSError, ValueError):
+    old = None
+if old is None:
+    new["saved"], res = min(new.get("saved", 0), now), new
+else:
+    ahead = old.get("saved", 0) > now
+    pair = (new, old) if ahead or new.get("saved", 0) >= old.get("saved", 0) else (old, new)
+    res = merge(*pair, now)
+    if ahead:
+        res["saved"] = min(new.get("saved", 0), now)
+if res != old:
     tmp = p + ".%d.tmp" % os.getpid()  # one name per writer: a shared one let two writers swap in a half-written file
-    open(tmp, "w").write(json.dumps(new, indent=1, sort_keys=True))
+    open(tmp, "w").write(json.dumps(res, indent=1, sort_keys=True))
     os.replace(tmp, p)
 '''
 
@@ -368,8 +440,12 @@ def write(state):
 def save(state):
     """Here, and down the request channel: the watcher on your desk keeps every machine's copy the same."""
     state["saved"] = time.time()
+    base = getattr(state, "base", None)
+    stamp(state, json.loads(base) if base else load(), state["saved"])
     write(state)
     request("state", json.dumps(state, separators=(",", ":"), sort_keys=True))
+    if base:
+        state.base = json.dumps(state)
 
 
 def valid(state):
@@ -2421,11 +2497,15 @@ def ssh(target, *args, **kw):
 
 
 def push(state, ms, skip=None):
-    """The queues to this machine and every other one (except skip, which sent them), in parallel."""
-    text = json.dumps(state, indent=1, sort_keys=True)
+    """The queues to this machine, and what they are here once merged to every other one, in parallel. skip sent them:
+    left out unless it lacks something."""
     with SYNC:
         if skip != "":
             write(state)
+        merged = load()
+        if leaves(merged) != leaves(state):
+            skip = None
+        text = json.dumps(merged, indent=1, sort_keys=True)
         sh = "python3 -c " + shlex.quote(KEEP_NEWEST) + " " + shlex.quote(REMOTE_STATE)
         targets = [t for lab, (_, t) in ms.items() if t and lab != skip]
         with ThreadPoolExecutor(max(1, len(targets))) as ex:
@@ -2691,14 +2771,76 @@ def publish_version():
         save(state)
 
 
+def ver(v):
+    """"0.58.0" as numbers; anything else sorts first."""
+    return tuple(map(int, v.split("."))) if re.fullmatch(r"\d+(\.\d+)*", str(v)) else ()
+
+
+CHECK = os.path.join(STATE_DIR, "check.json")   # {problem: when `check` first saw it}
+REPO = "https://github.com/Benjmhart/herdr-queues"
+
+
+def check(files, days=1.0, now=None):
+    """`queues.py check`: what has been wrong for `days` or longer, a line each. An entry of the queues that another
+    machine's copy lacks or has otherwise, and a machine that runs an older version than the newest release. files:
+    {host: path} of copies that get here some other way (a machine this one can't ssh to). Run it daily: saves reached
+    no other machine for two days before anyone noticed (2026-12-26 to 28)."""
+    now, mine, copies, found, lines = now or time.time(), leaves(load()), {}, {}, []
+    for host, target in machines().values():
+        if target and host not in files:
+            try:
+                r = ssh(target, f'cat "{REMOTE_REQUESTS[:-len("/jump")]}/queues.json"')
+                copies[host] = json.loads(r.stdout)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass   # off, asleep or without the plugin: nothing to compare
+    for host, path in files.items():
+        try:
+            with open(os.path.expanduser(path)) as fh:
+                copies[host] = json.load(fh)
+        except (OSError, ValueError) as e:
+            found[f"copy {host}"] = (host, f"{host}: its copy can't be read ({e})")
+    for host, c in copies.items():
+        if not valid(c):
+            found[f"copy {host}"] = (host, f"{host}: its copy is not a state")
+            continue
+        theirs = leaves(c)
+        for f, k in set(mine) | set(theirs):
+            if mine.get((f, k)) != theirs.get((f, k)):
+                found[f"differs {host} {f} {k}"] = (host, None)
+    try:
+        out = subprocess.run(["git", "ls-remote", "--tags", REPO], capture_output=True, text=True, timeout=20).stdout
+        newest = max((ver(t) for t in re.findall(r"refs/tags/v([\d.]+)$", out, re.M)), default=ver(VERSION))
+    except (OSError, subprocess.SubprocessError):
+        newest = ver(VERSION)
+    for host, v in (load().get("versions") or {}).items():
+        if ver(v) < newest:
+            new = ".".join(map(str, newest))
+            found[f"version {host} {new}"] = (host, f"{host} runs {v}, the newest release is {new}")
+    try:
+        with open(CHECK) as fh:
+            seen = json.load(fh)
+    except (OSError, ValueError):
+        seen = {}
+    seen = {p: seen.get(p, now) for p in found}
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(CHECK + ".tmp", "w") as fh:
+        json.dump(seen, fh, indent=1, sort_keys=True)
+    os.replace(CHECK + ".tmp", CHECK)
+    old = [p for p in sorted(found) if now - seen[p] >= days * 86400]
+    for host in sorted({found[p][0] for p in old}):
+        n = [p for p in old if found[p] == (host, None)]
+        if n:
+            lines.append(f"{host}: {len(n)} entries of the queues differ from this machine's, e.g. " +
+                         ", ".join(p.split(" ", 2)[2] for p in n[:3]))
+        lines += [found[p][1] for p in old if found[p][0] == host and found[p][1]]
+    return lines
+
+
 def newer(state, host):
     """The host runs a newer release than this copy: its labels are its own (an older watcher repainting them every
     minute dropped 0.36's lanes from a sidebar while other machines were on 0.33/0.34)."""
-    v = (state.get("versions") or {}).get(host)
-    try:
-        return tuple(map(int, v.split("."))) > tuple(map(int, VERSION.split(".")))
-    except (AttributeError, ValueError):
-        return False
+    v = ver((state.get("versions") or {}).get(host))
+    return bool(v and ver(VERSION)) and v > ver(VERSION)
 
 
 def skew(state, ms):
@@ -3606,6 +3748,15 @@ def main(cmd):
                 sys.exit("herdr-queues: " + err)
             save(state)
         print(state.get("heading") or HEADING)
+    elif cmd == "check":  # queues.py check [--days N] [HOST=FILE...]: what machines disagree on for a day; exit 1 if any
+        args, days = sys.argv[2:], 1.0
+        if "--days" in args:
+            i = args.index("--days")
+            days = float(args[i + 1])
+            del args[i:i + 2]
+        lines = check(dict(a.split("=", 1) for a in args), days)
+        print("\n".join(lines) or "the machines agree")
+        sys.exit(1 if lines else 0)
     elif cmd == "watch":
         watch(notify="--no-notify" not in sys.argv[2:])
     elif cmd == "open":

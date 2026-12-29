@@ -290,6 +290,7 @@ same from a shell:
     python3 queues.py entries on                # experimental: clickable headings, entries of their own
     python3 queues.py names on                  # Claude session names follow the sidebar (below; off by default)
     python3 queues.py context-window 1000000    # tokens in the model's context, for $usage without a status line
+    python3 queues.py check                     # for a daily timer: what machines have disagreed on for a day (exit 1)
 
 A collapsed queue keeps one row: its most urgent agent (blocked, then finished), under `▸ name +N`. herdr's sidebar
 doesn't pass clicks to plugins, so a heading can't be clicked open or shut: use `c` or the settings, or try

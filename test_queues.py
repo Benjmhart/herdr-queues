@@ -530,9 +530,11 @@ def _focus(back, open_ws):
     panes = [{"pane_id": "h", "workspace_id": "wh", "tokens": {"queues_heading_for": "work"}}] + \
             [{"pane_id": "p" + w, "workspace_id": w, "tokens": {}} for w in open_ws]
     q.sock = lambda m, p: calls.append(m) or {"result": {"panes": panes}}
+    _lsr = q.load, q.save, q.refresh
     q.load, q.save, q.refresh = (lambda: s), (lambda x: None), (lambda **k: None)
     os.environ["HERDR_PLUGIN_EVENT_JSON"] = '{"data": {"pane_id": "h", "workspace_id": "wh"}}'
     q.focused()
+    q.load, q.save, q.refresh = _lsr
     return s["collapsed"], calls
 assert _focus("w1", ["w1"]) == (["work"], ["pane.list", "workspace.focus"])  # clicked: toggled, focus handed back
 assert _focus("w1", ["w2"]) == ([], ["pane.list"])  # w1 closed, herdr moved focus here: left alone
@@ -595,6 +597,90 @@ _got = [l.split()[1].rstrip("x") for l in _of]
 _of.close()
 assert _got == _sent, (len(_got), len(_sent))
 print("request channel ok")
+# 0.58: what two machines changed is merged entry by entry; the later change of each wins, a removal too
+_st, _rs = q.STATE, q.request
+_files = {m: os.path.join(tempfile.mkdtemp(), "queues.json") for m in "ab"}
+q.request = lambda *f: None
+def _on(m):
+    q.STATE = _files[m]
+    return q.load()
+def _sync():
+    """Each copy to the other, as the watcher does."""
+    for m, n in ("ab", "ba"):
+        st = _on(m); q.STATE = _files[n]; q.write(st)
+    x, y = _on("a"), _on("b")
+    assert q.leaves(x) == q.leaves(y) and x["at"] == y["at"], (x, y)
+    return x
+try:
+    for m in "ab":
+        q.STATE = _files[m]
+        q.write({"queues": ["p", "w"], "members": {"k1": "p", "k2": "w"}, "lanes": {"k1": "L"}, "quiet": ["k1", "k2"], "sort": "auto", "saved": 100})
+    x = _on("a"); x["members"]["new"] = "p"; x["lanes"]["new"] = "AR"; x["quiet"].remove("k1"); del x["members"]["k2"]; q.save(x)
+    y = _on("b"); y["members"]["k1"] = "w"; y["quiet"].append("k9"); y["sort"] = "own"; q.save(y)      # later, not having seen a's
+    z = _sync()
+    assert z["members"] == {"k1": "w", "new": "p"} and z["lanes"] == {"k1": "L", "new": "AR"} and z["sort"] == "own", z
+    assert sorted(z["quiet"]) == ["k2", "k9"], z
+    # a popup left open: only what it changed is saved, not what it read long ago
+    stale = _on("a"); x = _on("a"); x["lanes"]["k1"] = "M"; x["queues"] = ["p", "w", "n"]; q.save(x)
+    stale["pin"] = ["k1"]; q.save(stale)
+    z = _on("a"); assert z["lanes"]["k1"] == "M" and z["queues"] == ["p", "w", "n"] and z["pin"] == ["k1"], z
+    _sync()
+    # saved twice from one load: the second stamps its own change only
+    x = _on("a"); x["sort"] = "auto"; q.save(x); t = _on("a")["at"]["sort"][""]; x["mark"] = "own"; q.save(x)
+    assert _on("a")["at"]["sort"][""] == t
+    # an older version saves without times: its copy wins by "saved" where nobody stamped, and drops no lane or member
+    old = {k: v for k, v in _on("b").items() if k != "at"}; old = q.json.loads(q.json.dumps(old))
+    old["saved"] = q.time.time(); old["label"] = "x"; old["members"].pop("new"); old["revisit"] = ["k7"]
+    q.STATE = _files["b"]; q.write(old); q.write({"queues": ["p", "w", "n"], "members": {}, "revisit": ["k8"], "saved": q.time.time()})
+    z = _sync(); assert z["label"] == "x" and z["members"]["new"] == "p" and sorted(z["revisit"]) == ["k7", "k8"], z
+    # times older than a month go; a time in the future counts as now
+    q.STATE = _files["a"]; x = q.load(); x["at"] = {"members": {"gone": 5, "k1": q.time.time() + 1e6}}
+    m = q.merge(x, {"queues": [], "members": {}, "saved": 1}, q.time.time())
+    assert "gone" not in m["at"]["members"] and m["at"]["members"]["k1"] <= q.time.time()
+    # two writers at once: neither's change is lost
+    import threading as _thr
+    def _one(i):
+        s = q.State(q.json.load(open(q.STATE))); s["members"][f"t{i}"] = "p"; q.save(s)
+    ts = [_thr.Thread(target=_one, args=(i,)) for i in range(8)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert q.WIN or all(f"t{i}" in q.load()["members"] for i in range(8))
+    # a machine that starts with nothing takes the queues it is sent
+    q.STATE = os.path.join(tempfile.mkdtemp(), "queues.json"); q.write(z)
+    assert q.leaves(q.load()) == q.leaves(z)
+    # the watcher sends a machine back what its copy lacked, and nothing when it lacked nothing
+    _ssh, sent = q.ssh, []; q.ssh = lambda t, *a, **k: sent.append(t)
+    try:
+        ms = {"": ("here", None), "far": ("far", "far"), "third": ("third", "third")}
+        q.push(q.load(), ms, skip="far"); assert sent == ["third"], sent
+        sent.clear(); q.push({"queues": ["p"], "members": {}, "saved": 1}, ms, skip="far"); assert sorted(sent) == ["far", "third"], sent
+    finally:
+        q.ssh = _ssh
+finally:
+    q.STATE, q.request = _st, _rs
+print("merge ok")
+# 0.58 `check`: only what has been wrong for a day, and it starts over once right
+_old = q.STATE, q.CHECK, q.STATE_DIR, q.machines, q.ssh, q.subprocess.run
+d = tempfile.mkdtemp(); q.STATE_DIR, q.STATE, q.CHECK = d, d + "/queues.json", d + "/check.json"
+class _R:
+    returncode, stderr = 0, ""
+    def __init__(self, o): self.stdout = o
+try:
+    far = {"queues": ["p"], "members": {"k": "p"}, "saved": 1, "versions": {"far": "0.9.0"}}
+    mine = dict(far, members={"k": "p", "n": "p"})
+    q.json.dump(mine, open(q.STATE, "w")); q.json.dump(mine, open(d + "/desk", "w"))
+    q.machines = lambda learn=False: {"": (q.HOST, None), "f": ("far", "far")}
+    q.ssh = lambda t, *a, **k: _R(q.json.dumps(far))
+    q.subprocess.run = lambda c, **k: _R("x\trefs/tags/v0.10.0\nx\trefs/tags/v0.9.0\n")
+    desk = {"desk": d + "/desk"}
+    assert q.check(desk, now=1) == [] and q.check(desk, now=80000) == []
+    assert q.check(desk, now=90000) == ["far: 1 entries of the queues differ from this machine's, e.g. members n",
+                                        "far runs 0.9.0, the newest release is 0.10.0"], q.check(desk, now=90000)
+    far = dict(mine, versions={"far": "0.10.0"}); q.json.dump(far, open(q.STATE, "w")); q.json.dump(far, open(d + "/desk", "w"))
+    assert q.check(desk, now=180000) == [] and q.json.load(open(q.CHECK)) == {}
+    assert q.check({"gone": d + "/none"}, days=0, now=1)[0].startswith("gone: its copy can't be read")
+finally:
+    q.STATE, q.CHECK, q.STATE_DIR, q.machines, q.ssh, q.subprocess.run = _old
+print("check ok")
 # 0.57.7: a lane whose keys were lost comes back from the session's name; one taken away does not
 _a = {"pane_id": "p1", "agent": "claude", "agent_status": "idle", "workspace_id": "w", "host": "desk",
       "terminal_id": "T9", "agent_session": {"value": "S9"}, "tokens": {"machine_icon": "🐺"}}
